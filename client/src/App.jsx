@@ -912,6 +912,9 @@ export default function App() {
     stallLabel = `${shopkeeperEnglish} is thinking`;
     stallDot = "bg-marigold";
     stallBusy = true;
+  } else if (sendError || startError) {
+    stallLabel = sendError ? "Reply needs retry" : "Could not open round";
+    stallDot = "bg-chili";
   } else if (voiceStatus === "requesting" || voiceStatus === "recording" || voiceStatus === "transcribing") {
     stallLabel =
       voiceStatus === "recording"
@@ -931,8 +934,14 @@ export default function App() {
   }
 
   return (
-    <div className="page-backdrop min-h-screen">
-      <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col">
+    <div className="page-backdrop min-h-dvh">
+      <a
+        href="#player-line"
+        className="sr-only z-50 rounded-xl bg-forest px-4 py-3 font-bold text-paper focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
+      >
+        Skip to bargaining
+      </a>
+      <div className="mx-auto flex min-h-dvh w-full max-w-6xl flex-col">
         <header className="flex flex-wrap items-center justify-between gap-x-2 gap-y-3 px-5 pb-2 pt-6 sm:flex-nowrap sm:gap-4 sm:px-8">
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-forest pb-1 text-[19px] font-extrabold leading-none text-marigold shadow-[0_10px_20px_-10px_rgba(23,63,43,0.8)] sm:h-11 sm:w-11 sm:text-[21px]">
@@ -992,18 +1001,47 @@ export default function App() {
           </div>
         </header>
 
-        <main className="grid flex-1 gap-5 px-5 pb-5 pt-4 sm:px-8 lg:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] lg:gap-6 lg:pt-6">
+        <main
+          id="game"
+          className="grid flex-1 gap-5 px-5 pb-5 pt-4 sm:px-8 lg:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] lg:gap-6 lg:pt-6"
+        >
+          <section
+            aria-label="About Mol-Bhav"
+            className="flex flex-col gap-4 rounded-[26px] border border-forest/10 bg-forest px-5 py-5 text-paper shadow-[0_20px_44px_-30px_rgba(23,63,43,0.7)] sm:flex-row sm:items-end sm:justify-between sm:px-7 sm:py-6 lg:col-span-2"
+          >
+            <div className="max-w-2xl">
+              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-marigold">
+                Hindi → Marathi · market practice
+              </p>
+              <h1 className="mt-1.5 font-display text-[28px] font-semibold leading-tight tracking-tight text-balance sm:text-[34px]">
+                Make a deal. Learn Marathi.
+              </h1>
+              <p className="mt-2 max-w-[58ch] text-sm leading-relaxed text-paper/80 sm:text-[15px]">
+                Pick a scene, say or type your line, then see how your bargaining went.
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-3 sm:flex-col sm:items-end sm:gap-2">
+              <a
+                href="#player-line"
+                className="inline-flex min-h-11 items-center justify-center rounded-xl bg-marigold px-4 py-2 text-sm font-bold text-forest transition hover:-translate-y-0.5 hover:bg-[#f5c45e] active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-marigold"
+              >
+                Start bargaining
+              </a>
+              <span className="text-xs font-semibold text-paper/70">A short practice round</span>
+            </div>
+          </section>
+
           {/* ——— Left: the market conversation stage ——— */}
           <section
             aria-label={`Bargain with ${shopkeeperEnglish}`}
-            className="flex animate-fade-up flex-col overflow-hidden rounded-[28px] border border-line/80 bg-card shadow-[0_24px_60px_-32px_rgba(23,63,43,0.35)]"
+            className="flex scroll-mt-4 animate-fade-up flex-col overflow-hidden rounded-[28px] border border-line/80 bg-card shadow-[0_24px_60px_-32px_rgba(23,63,43,0.35)]"
           >
             <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-line/70 bg-paper/60 px-5 py-5 sm:px-7">
               <div className="min-w-0">
                 <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-ink-soft/85">{sceneLabel}</p>
-                <h1 className="mt-1 font-display text-[27px] font-semibold leading-tight tracking-tight text-forest sm:text-[32px]">
+                <h2 className="mt-1 font-display text-[27px] font-semibold leading-tight tracking-tight text-forest sm:text-[32px]">
                   {sceneTitle}
-                </h1>
+                </h2>
               </div>
               <span className="mt-1 inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-card px-3 py-1.5 text-xs font-bold text-ink-soft">
                 <span
@@ -1037,16 +1075,12 @@ export default function App() {
                   <span className="text-base font-semibold text-ink-soft">· {shopkeeper}</span>
                 </div>
                 <p className="mt-0.5 text-sm font-medium text-ink-soft">{role} · {stallName}</p>
+                  <p className="mt-1.5 text-xs font-bold tabular-nums text-forest" aria-live="polite">
+                    {isDeal ? "Agreed price" : isFinished ? "Final ask" : "Current ask"} · ₹
+                    {isDeal && Number.isFinite(dealPrice) ? dealPrice : askPrice} / {item.unitEnglish}
+                  </p>
               </div>
 
-              <div className="ml-auto hidden shrink-0 flex-col items-end xl:flex">
-                <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-ink-soft/70">
-                  {sceneCopy.todayAt}
-                </span>
-                <span className="mt-0.5 text-sm font-bold text-forest">
-                  <span lang="mr">{item.marathi}</span> · ₹{askPrice} / {item.unitMarathi}
-                </span>
-              </div>
             </div>
 
             {/* ——— The conversation thread ——— */}
