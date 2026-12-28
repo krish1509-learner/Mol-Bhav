@@ -119,6 +119,14 @@
     18px 18px;
 }
 
+/* Hold-to-talk mic button: stop long-press menus, selection and touch scrolling. */
+.hold-button {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
+}
+
 /* Thin, warm scrollbar for the conversation thread. */
 .thread-scroll {
   scrollbar-width: thin;

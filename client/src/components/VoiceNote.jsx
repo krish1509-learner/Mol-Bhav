@@ -24,14 +24,15 @@ export default function VoiceNote({
   duration,
   onToggle,
   onSeek,
+  speakerName = "Ramu Kaka",
 }) {
   const status = clip?.status ?? "idle"; // idle | loading | ready | error
   const progress = isActive && duration > 0 ? Math.min(currentTime / duration, 1) : 0;
   const canSeek = isActive && status === "ready" && duration > 0;
 
-  let buttonLabel = "Play Ramu Kaka's voice";
-  if (status === "loading") buttonLabel = "Recording Ramu Kaka's voice";
-  else if (isPlaying) buttonLabel = "Pause Ramu Kaka's voice";
+  let buttonLabel = `Play ${speakerName}'s voice`;
+  if (status === "loading") buttonLabel = `Recording ${speakerName}'s voice`;
+  else if (isPlaying) buttonLabel = `Pause ${speakerName}'s voice`;
 
   let timeLabel = "Hear it";
   if (status === "loading") timeLabel = "Recording…";
@@ -90,7 +91,7 @@ export default function VoiceNote({
               step="0.01"
               value={Math.min(currentTime, duration)}
               onChange={(event) => onSeek(Number(event.target.value))}
-              aria-label="Seek Ramu Kaka's voice note"
+              aria-label={`Seek ${speakerName}'s voice note`}
               className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
             />
           )}

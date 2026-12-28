@@ -1,0 +1,22 @@
+# Render Blueprint for Mol-Bhav (Milestone 8 deployment helper).
+#
+# One Node web service hosts both the Express API and the built React app.
+# After importing this repo in Render, enter SARVAM_API_KEY in the dashboard
+# when prompted (sync: false keeps the value out of git).
+#
+# Render supplies PORT automatically and serves the site over HTTPS, which the
+# browser microphone requires. Run ONE instance only: rounds live in server
+# memory, so scaling out would split conversations across processes.
+
+services:
+  - type: web
+    name: mol-bhav
+    runtime: node
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: SARVAM_API_KEY
+        sync: false
