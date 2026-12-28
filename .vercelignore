@@ -1,0 +1,10 @@
+# Do not upload local secrets or dependency/build artifacts with Vercel CLI.
+.env
+.env.*
+**/.env
+**/.env.*
+node_modules
+**/node_modules
+.git
+.vercel
+client/dist

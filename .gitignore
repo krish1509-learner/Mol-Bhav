@@ -3,11 +3,12 @@ node_modules/
 
 # Build output
 client/dist/
+/public/
 
-# Local secrets — never commit real API keys
+# Local environment files — keep secrets out of Git
 .env
-server/.env
-*.env.local
+.env.*
+!.env.example
 
 # Logs & OS files
 *.log
@@ -17,3 +18,4 @@ output.wav
 # Editors
 .vscode/
 .idea/
+.neon

@@ -4,6 +4,10 @@ import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  build: {
+    outDir: "../public",
+    emptyOutDir: true,
+  },
   server: {
     port: 5173,
     // Any request to /api/... from the browser is forwarded to our Express server.

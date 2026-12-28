@@ -5,10 +5,13 @@
   "type": "module",
   "main": "src/index.js",
   "scripts": {
-    "dev": "node --watch --env-file-if-exists=.env src/index.js",
-    "start": "node --env-file-if-exists=.env src/index.js"
+    "dev": "node --watch --env-file-if-exists=.env --env-file-if-exists=../.env.local src/index.js",
+    "start": "node --env-file-if-exists=.env --env-file-if-exists=../.env.local src/index.js",
+    "migrate": "node --env-file-if-exists=.env --env-file-if-exists=../.env.local scripts/migrate.js",
+    "test": "node --env-file-if-exists=.env --test"
   },
   "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
     "express": "^5.3.0"
   }
 }

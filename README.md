@@ -43,7 +43,7 @@ Built for the **Sarvam Year-End Hackathon 2026** (Track: Learn a New Skill).
 - **Outcome-specific round-over card:** after a deal it shows **“Deal agreed at ₹X/kg”** (auto: **“Deal agreed at ₹104/trip”**) and the saving below that scene’s opening price; after a walk-away it shows **“You walked away”** with the shopkeeper’s last ask; after 8 turns with no deal it shows **“Round complete”**. The composer is replaced by **New round** in every case.
 - **Scorecard after every round (Milestones 7 & 8):** finished rounds show a deterministic score out of **100** — **60% price** (how far the agreed deal price is below that scene’s opening price: ₹40 → ₹28 for tomatoes, ₹120 → ₹80 for the trip; no deal earns 0), **20% politeness** (polite = full credit, neutral = half, rude = 0 across your turns) and **20% Marathi turns** (turns labelled mainly in Marathi). The card shows the price result (agreed ₹/kg or ₹/trip and savings, or “No deal” with the shopkeeper’s final ask), the three score bars with counts, a short Hindi summary, **three better phrases** in the scene’s voice (Marathi line + Hindi meaning + tip; the closing phrase repeats only the agreed price or the visible final ask) and a **Replay round** button that stays in the current scene. Scoring and phrases are fixed server code — never model output — and never reveal the hidden floor.
 - **Friendly error recovery everywhere:** a failed send shows an error banner, **restores your line into the input** and offers Try again; a failed voice note shows an inline error and tap play retries; a failed startup shows a Retry card. A busy conversation returns `409` instead of mixing turns.
-- **Conversations live in server memory** (1-hour expiry, max 200 rounds). Restarting the server clears them; the UI handles an expired round by offering a New round. Deploy one instance only for the same reason.
+- **Conversations and messages live in Neon PostgreSQL** (1-hour idle expiry, max 200 rounds). A database-backed turn lease prevents concurrent serverless requests from mixing turns; expired rounds are removed on requests and new round creation.
 - The Sarvam API key lives only in `server/.env` (and the host’s secret env in deployment); it is never sent to the browser, logged, or committed.
 
 **Human-only steps still open after Milestone 8 code:** public HTTPS deployment (credentials not available in this environment), 5-player testing with real Hindi speakers, and recording the demo video. Step-by-step plans are in [`docs/player-test-kit.md`](docs/player-test-kit.md) and [`docs/demo-script.md`](docs/demo-script.md); this README marks those results as pending rather than estimating them.
@@ -55,7 +55,9 @@ Built for the **Sarvam Year-End Hackathon 2026** (Track: Learn a New Skill).
 ```text
 Mol-Bhav/
 ├── package.json              # Root scripts + npm workspaces
-├── render.yaml               # Render Blueprint: one Node web service (API + built UI)
+├── index.mjs                 # Vercel Express function entry point
+├── vercel.json               # Vercel build configuration
+├── render.yaml               # Optional Render Blueprint: one Node web service (API + built UI)
 ├── docs/
 │   ├── player-test-kit.md    # 5-player test script, timing sheet and results table
 │   └── demo-script.md        # 2:30–3:00 demo video shot list and checklist
@@ -78,16 +80,21 @@ Mol-Bhav/
 │           ├── VoiceNote.jsx # One voice-note bar inside a shopkeeper bubble (scene-aware speaker labels)
 │           └── VoicePanel.jsx # Recording / transcribing / review / error strip above the composer
 ├── server/                   # Node.js + Express backend
-│   ├── .env                  # YOUR real key (gitignored)
-│   ├── .env.example          # Safe template to copy
+│   ├── .env                  # Local secrets (gitignored)
+│   ├── .env.example          # Safe local environment template
+│   ├── db/migrations/        # Versioned PostgreSQL schema migrations
+│   ├── scripts/migrate.js   # Applies pending SQL migrations
 │   └── src/
-│       ├── index.js          # Express routes (TTS, STT, conversation, hints), scene validation, static hosting
+│       ├── app.js            # Express app and API routes, exported for Vercel
+│       ├── index.js          # Local-only app.listen() entry point
+│       ├── db.js             # Reused Neon serverless PostgreSQL pool
+│       ├── conversationStore.js # Persistent conversation repository and turn locking
 │       ├── sarvam.js         # Sarvam TTS + STT + Chat + Translate calls + friendly error mapping
 │       ├── scenes.js         # Both scene definitions: words, prices (incl. hidden floor), prompts, hints, scorecard copy
 │       ├── bargaining.js     # Code-owned bargaining rules (price drops, hidden floor, deal / walk-away / accepts_ask), scene-aware
 │       ├── hints.js          # Scene-aware hint moves, Hindi meaning validation, fallback, translation cache
 │       ├── scoring.js        # Deterministic 60/20/20 scorecard + three better phrases (never model output), scene-aware
-│       └── conversation.js   # In-memory rounds, scene-aware prompts, output checks, retries, fallback, hint lookup, scorecard wiring
+│       └── conversation.js   # Scene-aware prompts, output checks, retries, fallback, hints and scorecard wiring
 ```
 
 ---
@@ -96,6 +103,7 @@ Mol-Bhav/
 
 - **Node.js 22 or newer** (built and tested on Node 26). Check with `node --version`.
 - **npm** (comes with Node). Check with `npm --version`.
+- A **Neon PostgreSQL** database and its pooled connection string.
 - A **Sarvam AI API key** from [dashboard.sarvam.ai](https://dashboard.sarvam.ai).
 
 ---
@@ -111,14 +119,26 @@ npm install
 
 `npm install` installs packages for the root, `client/`, and `server/` together (npm workspaces).
 
-Then open **`server/.env`** in VS Code and paste your key after the `=` sign:
+Copy `server/.env.example` to `server/.env`, then set the local values:
 
 ```env
-SARVAM_API_KEY=your_real_key_here
+NODE_ENV=development
+DATABASE_URL=postgresql://USER:PASSWORD@HOST/DB?sslmode=require
+SARVAM_API_KEY=your_sarvam_api_key_here
 PORT=8787
 ```
 
-Save the file. Do **not** commit `server/.env` — it is already in `.gitignore`.
+The Neon CLI writes its environment variables to root `.env.local`. The server's
+`dev`, `start`, and `migrate` scripts load both `server/.env` and that root file.
+Use Neon's pooled `DATABASE_URL` for application traffic; migrations use
+`DATABASE_URL_UNPOOLED` when available (and otherwise fall back to `DATABASE_URL`).
+Apply the versioned schema:
+
+```bash
+npm run migrate -w server
+```
+
+Do **not** commit or deploy local `.env` files. `.gitignore` and `.vercelignore` exclude them; the checked-in `.env.example` contains placeholders only.
 
 ### Run the app (development)
 
@@ -130,7 +150,7 @@ This starts two processes:
 
 | Process | Address | What it does |
 | --- | --- | --- |
-| Express backend | http://localhost:8787 | Calls Sarvam, runs conversation state and price rules, keeps the API key |
+| Express backend | http://localhost:8787 | Calls Sarvam, stores conversations in Neon, runs price rules, keeps secrets server-side |
 | Vite frontend | http://localhost:5173 | Serves the React UI and proxies `/api` to the backend |
 
 Open **http://localhost:5173** in your browser. You should see Ramu Kaka’s stall opening for the day.
@@ -144,23 +164,22 @@ npm run build
 npm start
 ```
 
-Now Express serves both the API and the built frontend at **http://localhost:8787**.
+The build writes Vite assets to the root `public/` directory. Express serves the API and those assets locally at **http://localhost:8787**; Vercel serves `public/` as static assets separately from the Express function.
 
 ## Deploy (public HTTPS)
 
-A public deployment is one Node web service serving both the Express API and `client/dist`:
+A public deployment uses Vercel for the React assets and one Express Node function for the API, with Neon PostgreSQL for conversation state:
 
-1. **Rotate the Sarvam API key first** (see the security note at the end of this README) and remove any old key from `server/.env`.
-2. **Render (easiest):** push the repo to GitHub, choose **New → Blueprint** in Render and pick the repo. The included [`render.yaml`](render.yaml) builds with `npm install && npm run build`, starts with `npm start`, checks `/api/health`, sets `NODE_VERSION=22`, and asks for `SARVAM_API_KEY` in the dashboard (`sync: false`, never in git).
-3. **Any other Node host:** build with `npm install && npm run build`, start with `npm start`, set `SARVAM_API_KEY` as a secret environment variable, and let the platform supply `PORT`.
-4. **Settings that matter:**
-   - **Exactly one instance** — rounds live in server memory (1-hour expiry, max 200). Multiple instances or a server restart lose live rounds.
-   - **HTTPS is required for the microphone** on non-localhost hosts; typing works over plain HTTP. Render supplies HTTPS automatically.
-   - Free hosts may sleep when idle; open the site once before a demo/test so the first round loads quickly.
-   - Confirm `https://YOUR-URL/api/health` shows `ok: true` and all four `*Configured: true` (never share `server/.env` or keys).
-   - Never expose `server/.env`; the API key stays in the host’s secret settings.
+1. Rotate the Sarvam API key first if it was previously exposed (see the security note at the end of this README).
+2. Create a Neon database and provide its pooled connection string as the server-only `DATABASE_URL`.
+3. Configure `DATABASE_URL` and `SARVAM_API_KEY` in the Vercel project's server environment variables. Vercel provides `NODE_ENV=production`; do not add either secret to client-prefixed variables.
+4. Import the repository into Vercel or use its CLI when ready. The root `index.mjs` exports the Express app, `vercel.json` selects Vercel's Express framework, builds with `npm run build`, and includes `public/index.html` for SPA-route fallback. Vite outputs static assets to `public/`, which Vercel serves through its CDN. The single Express function handles `/api/*`; no duplicate functions or catch-all API rewrites are needed.
+5. Apply the checked-in SQL migrations with `npm run migrate -w server` before serving traffic, then confirm `/api/health` returns `ok: true` and `databaseConfigured: true`.
+6. Voice uploads up to Vercel's default 4.5 MB request limit work without extra settings; Express itself accepts up to 8 MB. For clips above 4.5 MB, Vercel currently requires Fluid Compute, Performance (4 GB) function memory on Pro or Enterprise, and `VERCEL_SUPPORT_LARGE_REQUEST_BODY=1` for the target environment. Otherwise, Vercel rejects larger requests before Express receives them.
+7. HTTPS is required for microphone access on non-localhost hosts. Vercel provides HTTPS.
+8. **Render remains an alternative:** the included [`render.yaml`](render.yaml) is retained. Configure both `DATABASE_URL` and `SARVAM_API_KEY` as secrets in Render; it builds with `npm install && npm run build`, starts with `npm start`, and checks `/api/health`.
 
-**Human-only steps still pending:** creating the hosting account/repo, deploying, 5-player testing (`docs/player-test-kit.md`) and recording the demo (`docs/demo-script.md`) have not been done in this environment and cannot be claimed until someone runs them. Fill the results into [`docs/player-test-kit.md`](docs/player-test-kit.md) and the README after testing.
+The requested Neon production branch is linked, and its Postgres policy was deployed (the branch already matched, so Neon reported no service changes). No Vercel project was linked and no Vercel deployment was performed. Hosting setup, deployment, 5-player testing (`docs/player-test-kit.md`) and demo recording remain manual steps.
 
 ---
 
@@ -241,9 +260,9 @@ A lower price named in the same message keeps the negotiation going: for example
 - **Sampling set explicitly on every call:** label call `temperature: 0.1`, `max_tokens: 500`; reply call `temperature: 0.6`, `max_tokens: 900`. `max_tokens` is always sent because V2 otherwise lets generation run to the context limit.
 - **Structured output:** strict `json_schema` works on this model; the server still strips code fences/extracts `{...}`, validates, retries once, then falls back.
 
-**Conversation state (in memory):**
+**Conversation state (PostgreSQL):**
 
-- A round stores its opening line, messages, model history, `askPrice`, `dealPrice`, `turnNumber`, `status` (`active` | `finished`), `endReason` (`null` | `deal` | `walk_away` | `turn_limit`), internal turn labels/decisions, and a `busy` flag so a second send while Ramu Kaka is answering gets `409 CONVERSATION_BUSY`. Once the round is finished, `publicConversation()` derives the `scorecard` from those stored turns and visible prices.
+- A round stores its scene, opening line, ordered messages, `askPrice`, `dealPrice`, `turnNumber`, `status` (`active` | `finished`), `endReason` (`null` | `deal` | `walk_away` | `turn_limit`), internal turn labels/decisions, and a database turn lease so a second send while the shopkeeper is answering gets `409 CONVERSATION_BUSY`. State survives function cold starts; `publicConversation()` derives the scorecard from the stored turns and visible prices.
 - The opening line is fixed code text: **“नमस्कार! आज टोमॅटो एकदम ताजे आहेत. तुम्हाला काय पाहिजे?”** with Hindi **“नमस्ते! आज टमाटर एकदम ताज़े हैं। आपको क्या चाहिए?”**
 - A round finishes on the turn where a deal is accepted, the player walks away, or the 8th player turn is completed. Any further send gets `409 ROUND_OVER`.
 
@@ -512,6 +531,7 @@ The `scorecard` field is computed fresh in `publicConversation()` and included i
 ```json
 {
   "ok": true,
+  "databaseConfigured": true,
   "ttsConfigured": true,
   "chatConfigured": true,
   "sttConfigured": true,
@@ -522,6 +542,8 @@ The `scorecard` field is computed fresh in `publicConversation()` and included i
   "translateModel": "mayura:v1"
 }
 ```
+
+The health route checks Neon connectivity and verifies that the conversations and messages tables exist. It returns `503` with `ok: false` when `DATABASE_URL` is missing, the database is unavailable, or migrations have not been applied.
 
 `POST /api/stt`
 
@@ -566,7 +588,7 @@ The `scorecard` field is computed fresh in `publicConversation()` and included i
 
 `GET /api/conversation/:id`
 
-- Returns `{ "conversation": … }` for a live round (including its `scorecard` when finished), or `404 CONVERSATION_NOT_FOUND` if it expired (or the server restarted).
+- Returns `{ "conversation": … }` for a live round (including its `scorecard` when finished), or `404 CONVERSATION_NOT_FOUND` if it expired. Conversation state survives server restarts.
 
 `GET /api/conversation/:id/hint?index=0`
 
@@ -655,8 +677,12 @@ Run these from the project root (`~/Desktop/Mol-Bhav`):
 | `npm run dev` | Start backend + frontend together (development) |
 | `npm run dev:server` | Start only the Express backend on port 8787 |
 | `npm run dev:client` | Start only the Vite frontend on port 5173 |
-| `npm run build` | Build the production frontend into `client/dist` |
+| `npm run build` | Build the production frontend into root `public/` |
+| `npm run migrate -w server` | Apply pending PostgreSQL migrations |
+| `npm test` | Run storage tests; database integration tests skip without `DATABASE_URL` |
 | `npm start` | Serve API + built frontend from Express on port 8787 |
+
+The server test command loads only `server/.env`, not root `.env.local`. Database integration tests create and delete test conversations, so use a dedicated development Neon database/branch, not production.
 
 ---
 
@@ -676,7 +702,7 @@ Run these from the project root (`~/Desktop/Mol-Bhav`):
 | "Sarvam's speech-to-text is busy right now." / "Sarvam is rate-limiting speech-to-text right now." | Sarvam STT returned 502/503 or 429 | Wait a moment and press Try again, or type your line |
 | "Sarvam could not read that recording." / "We couldn’t catch any words in that recording." | Corrupt/unreadable clip or no recognizable speech | Hold the mic and say a short line again in a quieter spot; typing always works |
 | "That recording is too large to upload." | Audio exceeded the 8 MB upload cap | Keep each spoken line under 30 seconds (recording stops itself at 29 s) |
-| "That round has expired or does not exist." / "This round is already over." | Server restarted (in-memory rounds cleared), or the round already ended by deal, walk-away, or the 8th turn | Press **New round** (if this happens while asking for a hint, the UI syncs the outcome card or offers New round) |
+| "That round has expired or does not exist." / "This round is already over." | Its one-hour lifetime expired, the id is invalid, or the round already ended by deal, walk-away, or the 8th turn | Press **New round** (if this happens while asking for a hint, the UI syncs the outcome card or offers New round) |
 | "That bargaining scene is not available." | A request sent an unknown scene id | Use **01 Vegetable stall** or **02 Auto driver** in the header, or send `"vegetable-stall"` / `"auto-driver"` |
 | "Ramu Kaka is still answering your last line." (or Santosh Bhau) | A second send arrived while the first was still running | Wait for the reply and send again |
 | Scene stays on the old stand or picker is disabled | A round is still starting, a message is in flight, or the mic is busy; or the clicked scene is already active | Wait for the reply/loading card to finish; use **New round** for a fresh round in the same scene |
@@ -694,7 +720,7 @@ When something fails, read the **server terminal** first: each chat, TTS, STT, t
 
 ## Security & key rotation
 
-- The Sarvam API key lives only in `server/.env` for local development (gitignored) and in the hosting provider’s secret environment variables for deployment. It is never sent to the browser, written into `client/dist`, logged, or echoed by `/api/health` (which only reports `ttsConfigured`, `chatConfigured`, `sttConfigured`, `translateConfigured` as booleans).
+- The Sarvam API key lives only in `server/.env` for local development (gitignored) and in the hosting provider’s secret environment variables for deployment. It is never sent to the browser, written into the Vite `public/` build, logged, or echoed by `/api/health` (which only reports `ttsConfigured`, `chatConfigured`, `sttConfigured`, `translateConfigured` as booleans).
 - Server logs contain only metadata: HTTP status, timing, request ids, token counts, scene ids, label enums/prices, hint ids, and error messages — never the API key, conversation text, transcript, or audio.
 - **Rotate any key that was ever pasted into chat, a screenshot, a terminal recording or a commit:** create a fresh key at [dashboard.sarvam.ai](https://dashboard.sarvam.ai), revoke the old one, put the new key in `server/.env`, restart the dev server, and add it as the `SARVAM_API_KEY` secret on the host. Never print `server/.env` in logs or share it.
 - Before recording a demo or submitting, close any tab/terminal showing the key or dashboard, and check the final video frame by frame for accidental secrets or personal data.

@@ -5,8 +5,7 @@
 # when prompted (sync: false keeps the value out of git).
 #
 # Render supplies PORT automatically and serves the site over HTTPS, which the
-# browser microphone requires. Run ONE instance only: rounds live in server
-# memory, so scaling out would split conversations across processes.
+# browser microphone requires. Conversations are stored in Neon PostgreSQL.
 
 services:
   - type: web
@@ -19,4 +18,6 @@ services:
       - key: NODE_VERSION
         value: "22"
       - key: SARVAM_API_KEY
+        sync: false
+      - key: DATABASE_URL
         sync: false

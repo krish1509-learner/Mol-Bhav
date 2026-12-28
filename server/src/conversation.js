@@ -7,8 +7,8 @@
 //
 // Each session remembers its scene id (vegetable stall or auto driver). Scene
 // words live in scenes.js; all price decisions still go through bargaining.js.
-// Conversation history lives in server memory (this is a single-process app),
-// keyed by a random id. Nothing about the API key is stored in a session.
+// Conversation history is persisted in PostgreSQL under a random session id.
+// Nothing about the API key is stored in a conversation.
 
 import { randomUUID } from "node:crypto";
 
@@ -16,14 +16,17 @@ import { ChatError, createChatCompletion } from "./sarvam.js";
 import { SCENE, applyPricePolicy, getScene, resolveScene } from "./bargaining.js";
 import { buildHint } from "./hints.js";
 import { buildScorecard } from "./scoring.js";
+import {
+  claimConversationTurn,
+  createConversation,
+  getConversationSession,
+  releaseConversationTurn,
+  saveConversationTurn,
+} from "./conversationStore.js";
 
 const MAX_MESSAGE_LENGTH = 500;
-const MAX_CONVERSATIONS = 200;
-const CONVERSATION_TTL_MS = 60 * 60 * 1000; // 1 hour
 const LABEL_MAX_TOKENS = 500;
 const REPLY_MAX_TOKENS = 900;
-
-const conversations = new Map();
 
 /** An error we deliberately show to the player (same shape as TtsError / ChatError). */
 export class ConversationError extends Error {
@@ -487,21 +490,6 @@ async function writeShopkeeperReply({ decision, labels, history, text, isLastTur
   return fallbackReply(decision, isLastTurn, scene);
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// In-memory conversation store
-// ─────────────────────────────────────────────────────────────────────────────
-
-function sweepConversations(now = Date.now()) {
-  for (const [id, session] of conversations) {
-    if (now - session.updatedAt > CONVERSATION_TTL_MS) conversations.delete(id);
-  }
-  while (conversations.size >= MAX_CONVERSATIONS) {
-    const oldest = [...conversations.values()].sort((a, b) => a.createdAt - b.createdAt)[0];
-    if (!oldest) break;
-    conversations.delete(oldest.id);
-  }
-}
-
 function publicScene(sceneRef) {
   const scene = resolveScene(sceneRef);
   return {
@@ -568,7 +556,7 @@ function publicConversation(session) {
  * Starts a fresh round in the chosen scene.
  * With no scene id (older clients/tests), the vegetable stall is used.
  */
-export function startConversation(sceneId) {
+export async function startConversation(sceneId) {
   const scene = sceneId === undefined || sceneId === null || sceneId === "" ? SCENE : getScene(sceneId);
   if (!scene) {
     throw new ConversationError({
@@ -579,7 +567,6 @@ export function startConversation(sceneId) {
     });
   }
 
-  sweepConversations();
   const now = Date.now();
   const session = {
     id: randomUUID(),
@@ -609,13 +596,12 @@ export function startConversation(sceneId) {
     turns: [],
   };
 
-  conversations.set(session.id, session);
+  await createConversation(session);
   return publicConversation(session);
 }
 
-export function getConversation(id) {
-  sweepConversations();
-  const session = conversations.get(id);
+export async function getConversation(id) {
+  const session = await getConversationSession(id);
   return session ? publicConversation(session) : null;
 }
 
@@ -627,8 +613,7 @@ export function getConversation(id) {
  * @param {{ conversationId: string, index?: number, apiKey?: string }} options
  */
 export async function getConversationHint({ conversationId, index = 0, apiKey }) {
-  sweepConversations();
-  const session = conversations.get(conversationId);
+  const session = await getConversationSession(conversationId);
 
   if (!session) {
     throw new ConversationError({
@@ -674,10 +659,9 @@ export async function getConversationHint({ conversationId, index = 0, apiKey })
  * @param {{ conversationId: string, text: string, apiKey?: string }} options
  */
 export async function sendPlayerMessage({ conversationId, text, apiKey }) {
-  sweepConversations();
-  const session = conversations.get(conversationId);
+  const previousSession = await getConversationSession(conversationId);
 
-  if (!session) {
+  if (!previousSession) {
     throw new ConversationError({
       code: "CONVERSATION_NOT_FOUND",
       status: 404,
@@ -686,7 +670,7 @@ export async function sendPlayerMessage({ conversationId, text, apiKey }) {
     });
   }
 
-  const scene = resolveScene(session.scene);
+  const scene = resolveScene(previousSession.scene);
 
   if (typeof text !== "string" || text.trim().length === 0) {
     throw new ConversationError({
@@ -707,7 +691,7 @@ export async function sendPlayerMessage({ conversationId, text, apiKey }) {
     });
   }
 
-  if (session.status !== "active") {
+  if (previousSession.status !== "active") {
     throw new ConversationError({
       code: "ROUND_OVER",
       status: 409,
@@ -716,7 +700,7 @@ export async function sendPlayerMessage({ conversationId, text, apiKey }) {
     });
   }
 
-  if (session.busy) {
+  if (previousSession.busy) {
     throw new ConversationError({
       code: "CONVERSATION_BUSY",
       status: 409,
@@ -725,8 +709,34 @@ export async function sendPlayerMessage({ conversationId, text, apiKey }) {
     });
   }
 
-  session.busy = true;
-  session.updatedAt = Date.now();
+  const lockToken = randomUUID();
+  const session = await claimConversationTurn(conversationId, lockToken);
+  if (!session) {
+    const currentSession = await getConversationSession(conversationId);
+    if (!currentSession) {
+      throw new ConversationError({
+        code: "CONVERSATION_NOT_FOUND",
+        status: 404,
+        message: "That round has expired or does not exist.",
+        hint: "Start a new round to keep bargaining with Ramu Kaka.",
+      });
+    }
+    if (currentSession.status !== "active") {
+      throw new ConversationError({
+        code: "ROUND_OVER",
+        status: 409,
+        message: "This round is already over.",
+        hint: `Start a new round to keep bargaining with ${scene.shopkeeperEnglish}.`,
+      });
+    }
+    throw new ConversationError({
+      code: "CONVERSATION_BUSY",
+      status: 409,
+      message: `${scene.shopkeeperEnglish} is still answering your last line.`,
+      hint: "Wait for his reply, then send your next line.",
+    });
+  }
+
   const startedAt = Date.now();
 
   try {
@@ -751,14 +761,15 @@ export async function sendPlayerMessage({ conversationId, text, apiKey }) {
 
     // Commit only after both calls succeed, so a failure never leaves half a turn in history.
     const now = Date.now();
+    const firstMessageNumber = session.nextMessageNumber;
     const playerMessage = {
-      id: `m${session.nextMessageNumber++}`,
+      id: `m${firstMessageNumber}`,
       role: "player",
       text: cleanText,
       createdAt: now,
     };
     const shopkeeperMessage = {
-      id: `m${session.nextMessageNumber++}`,
+      id: `m${firstMessageNumber + 1}`,
       role: "shopkeeper",
       marathi: reply.marathi,
       hindi: reply.hindi,
@@ -768,6 +779,7 @@ export async function sendPlayerMessage({ conversationId, text, apiKey }) {
 
     session.turnNumber = turnNumber;
     session.askPrice = decision.askPrice;
+    session.nextMessageNumber += 2;
     session.messages.push(playerMessage, shopkeeperMessage);
     session.history.push(
       { role: "user", content: cleanText },
@@ -787,6 +799,29 @@ export async function sendPlayerMessage({ conversationId, text, apiKey }) {
       session.endReason = "turn_limit";
     }
     session.updatedAt = now;
+    session.busy = false;
+
+    const saved = await saveConversationTurn({
+      id: session.id,
+      token: lockToken,
+      askPrice: session.askPrice,
+      dealPrice: session.dealPrice,
+      turnNumber: session.turnNumber,
+      status: session.status,
+      endReason: session.endReason,
+      nextMessageNumber: session.nextMessageNumber,
+      turns: session.turns,
+      messages: [playerMessage, shopkeeperMessage],
+      updatedAt: session.updatedAt,
+    });
+    if (!saved) {
+      throw new ConversationError({
+        code: "CONVERSATION_BUSY",
+        status: 409,
+        message: `${scene.shopkeeperEnglish} is still answering your last line.`,
+        hint: "Wait for his reply, then send your next line.",
+      });
+    }
 
     const decisionLog =
       decision.action === "accept"
@@ -800,7 +835,15 @@ export async function sendPlayerMessage({ conversationId, text, apiKey }) {
       conversation: publicConversation(session),
       reply: publicMessage(shopkeeperMessage),
     };
-  } finally {
-    session.busy = false;
+  } catch (error) {
+    try {
+      await releaseConversationTurn(conversationId, lockToken);
+    } catch (releaseError) {
+      console.error(
+        `[Server] Could not release conversation lock ${conversationId.slice(0, 8)}:`,
+        releaseError?.code ?? releaseError?.message ?? "unknown error",
+      );
+    }
+    throw error;
   }
 }
