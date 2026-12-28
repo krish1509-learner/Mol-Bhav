@@ -51,7 +51,8 @@ const STT_AUDIO_TYPES = new Map([
   ["audio/flac", { mimeType: "audio/flac", extension: "flac" }],
   ["audio/x-flac", { mimeType: "audio/flac", extension: "flac" }],
 ]);
-const STT_MAX_UPLOAD = "8mb"; // plenty for a 30-second voice clip
+// Vercel Functions default to a 4.5 MB request body limit; a 30s browser WebM/Opus clip is typically <500 KB.
+const STT_MAX_UPLOAD = process.env.VERCEL ? "4mb" : "8mb";
 
 const app = express();
 app.disable("x-powered-by");
