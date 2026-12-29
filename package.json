@@ -2,6 +2,7 @@
   "name": "mol-bhav",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "description": "Mol-Bhav — learn Indian languages by bargaining with an AI shopkeeper.",
   "workspaces": [
     "client",
