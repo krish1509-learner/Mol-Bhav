@@ -21,6 +21,8 @@
   "dependencies": {
     "@neon/config": "^1.20.0",
     "@neon/env": "^2.2.1",
-    "express": "^5.3.0"
+    "express": "^5.3.0",
+    "gsap": "^3.15.1",
+    "three": "^0.188.0"
   }
 }

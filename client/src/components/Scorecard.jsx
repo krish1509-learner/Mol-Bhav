@@ -1,4 +1,7 @@
+import { useEffect, useRef, useState } from "react";
+import gsap from "gsap";
 import { RetryIcon } from "./Icons.jsx";
+import { playStampThud } from "../lib/foley.js";
 import { copyForScene, normalizeScene } from "../lib/scenes.js";
 
 function percentOf(score, max) {
@@ -6,37 +9,174 @@ function percentOf(score, max) {
   return Math.max(0, Math.min(100, Math.round((score / max) * 100)));
 }
 
-function ScoreBreakdown({ title, weight, score, max, detail, barClass }) {
-  const percent = percentOf(score, max);
+function RadialDial({ label, value, max, weight, detail, color, size = 78, strokeWidth = 5.5, hero = false }) {
+  const ringRef = useRef(null);
+  const percent = percentOf(value, max);
+  const radius = (size - strokeWidth) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const targetOffset = circumference - (percent / 100) * circumference;
+
+  useEffect(() => {
+    const circle = ringRef.current;
+    if (!circle) return undefined;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      circle.style.strokeDashoffset = String(targetOffset);
+      return undefined;
+    }
+    gsap.fromTo(
+      circle,
+      { strokeDashoffset: circumference },
+      { strokeDashoffset: targetOffset, duration: 0.95, delay: hero ? 0.08 : 0.18, ease: "power3.out" },
+    );
+    return undefined;
+  }, [circumference, hero, targetOffset]);
+
   return (
-    <div className="min-w-0 rounded-2xl border border-line bg-paper/45 px-3.5 py-3">
-      <div className="flex items-baseline justify-between gap-2">
-        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-soft/85">{title}</p>
-        <span className="shrink-0 text-[10px] font-bold text-ink-soft/65">{weight}%</span>
+    <div className="flex min-w-0 flex-col items-center py-2 text-center">
+      <div className="relative flex items-center justify-center" style={{ width: size, height: size }}>
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" aria-hidden="true">
+          <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="rgba(255,248,236,0.11)" strokeWidth={strokeWidth} />
+          <circle
+            ref={ringRef}
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="none"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={circumference}
+          />
+        </svg>
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+          <span className={`font-serif font-semibold leading-none tabular-nums text-[var(--ink-primary)] ${hero ? "text-[26px]" : "text-[19px]"}`}>
+            {value}
+          </span>
+          <span className="mt-0.5 text-[9.5px] font-medium text-[var(--ink-muted)]">/ {max}</span>
+        </div>
       </div>
-      <p className="mt-1 font-display text-[22px] font-semibold leading-none tracking-tight text-forest">
-        {score}
-        <span className="font-sans text-xs font-semibold text-ink-soft"> / {max} pts</span>
+      <p className="mt-2 text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--ink-primary)]">
+        {label} {weight != null && <span className="opacity-60">· {weight}%</span>}
       </p>
-      <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-line/70" aria-hidden="true">
-        <div className={`h-full rounded-full ${barClass}`} style={{ width: `${percent}%` }} />
-      </div>
-      <p className="mt-2 break-words text-[11px] font-semibold leading-snug text-ink-soft">{detail}</p>
+      {detail && <p className="mt-0.5 text-[10.5px] text-[var(--ink-muted)]">{detail}</p>}
     </div>
   );
 }
 
-/**
- * End-of-round feedback: the total score, how each part of the 60/20/20 score
- * was earned, the price result, and three better Marathi phrases with Hindi
- * meanings. The scorecard is computed and checked by the server; this component
- * only displays it. It renders nothing for old/mocked rounds without a scorecard.
- */
-export default function Scorecard({ scorecard, onReplay, starting = false, scene }) {
+/** Pure Canvas 2D Share Result Card matching the Tomato RED / Auto YELLOW cinema worlds. */
+function downloadResultCard({ scene, total, maxTotal, hasDeal, dealPrice, startAsk, saved, unit }) {
+  const width = 960;
+  const height = 540;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const isAuto = scene.id === "auto-driver";
+  const bg = ctx.createLinearGradient(0, 0, width, height);
+  if (isAuto) {
+    bg.addColorStop(0, "#141106");
+    bg.addColorStop(0.55, "#241D08");
+    bg.addColorStop(1, "#0D0B05");
+  } else {
+    bg.addColorStop(0, "#180707");
+    bg.addColorStop(0.55, "#2D0C0A");
+    bg.addColorStop(1, "#120606");
+  }
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  const accent = isAuto ? "#F5C518" : "#E03126";
+  const highlight = isAuto ? "#FFE169" : "#F2B866";
+  const ink = isAuto ? "#FAF6E8" : "#FAF2EC";
+
+  const glow = ctx.createRadialGradient(220, 140, 20, 220, 140, 360);
+  glow.addColorStop(0, `${accent}44`);
+  glow.addColorStop(1, "transparent");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.strokeStyle = `${highlight}55`;
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(32, 32, width - 64, height - 64);
+
+  ctx.fillStyle = highlight;
+  ctx.font = "italic 600 34px Georgia, serif";
+  ctx.fillText("Mol-Bhav", 72, 96);
+
+  ctx.fillStyle = "#D3BBB2";
+  ctx.font = "700 14px system-ui, sans-serif";
+  ctx.fillText(isAuto ? "PUNE AUTO STAND  ·  HINDI → MARATHI" : "BHAJI MANDI  ·  HINDI → MARATHI", 72, 126);
+
+  ctx.fillStyle = ink;
+  ctx.font = "italic 600 74px Georgia, serif";
+  ctx.fillText(hasDeal ? `₹${dealPrice} / ${unit}` : "No deal", 72, 274);
+
+  ctx.fillStyle = highlight;
+  ctx.font = "600 22px system-ui, sans-serif";
+  ctx.fillText(
+    hasDeal
+      ? saved > 0
+        ? `Saved ₹${saved} off the ₹${startAsk} opening price`
+        : `Agreed at the ₹${startAsk} opening price`
+      : `Opening price was ₹${startAsk}/${unit}`,
+    72,
+    318,
+  );
+
+  const cx = 748;
+  const cy = 268;
+  const r = 102;
+  ctx.strokeStyle = "rgba(255,248,236,0.12)";
+  ctx.lineWidth = 12;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const frac = Math.max(0, Math.min(1, total / (maxTotal || 100)));
+  ctx.strokeStyle = accent;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = ink;
+  ctx.font = "600 66px Georgia, serif";
+  ctx.fillText(String(total), cx, cy + 16);
+  ctx.fillStyle = highlight;
+  ctx.font = "600 18px system-ui, sans-serif";
+  ctx.fillText(`/ ${maxTotal}`, cx, cy + 50);
+
+  ctx.textAlign = "left";
+  ctx.fillStyle = accent;
+  ctx.fillRect(72, 434, 48, 2.5);
+  ctx.fillStyle = "rgba(250,242,236,0.7)";
+  ctx.font = "500 15px system-ui, sans-serif";
+  ctx.fillText("Bargain aloud. Learn real Marathi.", 72, 468);
+
+  const link = document.createElement("a");
+  link.download = `mol-bhav-${scene.id}-${total}.png`;
+  link.href = canvas.toDataURL("image/png");
+  link.click();
+}
+
+export default function Scorecard({ scorecard, onReplay, starting = false, scene, endReason = null, muted = false }) {
+  const [shared, setShared] = useState(false);
+
+  useEffect(() => {
+    if (!scorecard) return undefined;
+    const t = window.setTimeout(() => playStampThud(muted), 360);
+    return () => window.clearTimeout(t);
+  }, [muted, scorecard]);
+
   if (!scorecard) return null;
 
   const viewScene = normalizeScene(scene);
   const copy = copyForScene(viewScene);
+  const isAuto = viewScene.id === "auto-driver";
   const shopkeeper = viewScene.shopkeeperEnglish;
   const unit = viewScene.item.unitEnglish;
   const total = Number.isFinite(scorecard.total) ? scorecard.total : 0;
@@ -49,8 +189,6 @@ export default function Scorecard({ scorecard, onReplay, starting = false, scene
   const hasDeal = Number.isFinite(price.dealPrice);
   const saved = Number.isFinite(price.saved) ? price.saved : 0;
   const startAsk = Number.isFinite(price.startAsk) ? price.startAsk : viewScene.startAsk;
-  const finalAsk = Number.isFinite(price.askPrice) ? price.askPrice : startAsk;
-
   const turns = Number.isFinite(politeness.turns) ? politeness.turns : 0;
   const polite = Number.isFinite(politeness.polite) ? politeness.polite : 0;
   const neutral = Number.isFinite(politeness.neutral) ? politeness.neutral : 0;
@@ -58,186 +196,169 @@ export default function Scorecard({ scorecard, onReplay, starting = false, scene
   const marathiTurns = Number.isFinite(language.marathiTurns) ? language.marathiTurns : 0;
   const languageTurns = Number.isFinite(language.turns) ? language.turns : 0;
 
-  const priceDetail = hasDeal
-    ? saved > 0
-      ? `Agreed at ₹${price.dealPrice}/${unit} — ₹${saved} below his ₹${startAsk} opening ${copy.askWord}.`
-      : `Agreed at ₹${price.dealPrice}/${unit} — his ₹${startAsk} opening ${copy.askWord}.`
-    : "No agreed deal this round, so the price points are 0.";
+  const dialMain = isAuto ? "#F5C518" : "#E03126";
+  const dialHighlight = isAuto ? "#FFE169" : "#F2B866";
 
-  const politenessDetail = turns
-    ? `${polite} polite · ${neutral} neutral · ${rude} rude turn${turns === 1 ? "" : "s"}.`
-    : "No player turns were recorded.";
+  const isDealStamp = endReason === "deal" || hasDeal;
+  const isWalkStamp = endReason === "walk_away";
+  const stampText = isDealStamp ? "DEAL!" : isWalkStamp ? "WALKED AWAY" : "8 TURNS UP";
+  const stampColor = isDealStamp ? "#4C9A52" : isWalkStamp ? "#E03126" : dialHighlight;
 
-  const languageDetail = languageTurns
-    ? `${marathiTurns} of ${languageTurns} turn${languageTurns === 1 ? "" : "s"} mainly in Marathi.`
-    : "No player turns were recorded.";
+  function handleShareCard() {
+    downloadResultCard({
+      scene: viewScene,
+      total,
+      maxTotal,
+      hasDeal,
+      dealPrice: price.dealPrice,
+      startAsk,
+      saved,
+      unit,
+    });
+    setShared(true);
+    window.setTimeout(() => setShared(false), 2600);
+  }
 
   return (
     <section
       aria-label="Round scorecard"
-      className="mt-4 overflow-hidden rounded-2xl border border-forest/20 bg-card shadow-[0_18px_40px_-30px_rgba(23,63,43,0.55)]"
+      className="relative mt-5 overflow-hidden rounded-b-2xl border border-[var(--hairline)] bg-[var(--surface-deep)] shadow-[0_24px_56px_-28px_rgba(0,0,0,0.9)]"
     >
-      <div className="bg-forest px-4 py-4 text-paper sm:px-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-marigold">Scorecard</p>
-            <h3 className="mt-1 font-display text-[22px] font-semibold leading-tight tracking-tight sm:text-[24px]">
+      <div className="receipt-perforation h-2.5 w-full" aria-hidden="true" />
+      <div className="px-4 pb-5 pt-4 sm:px-7 sm:pb-6">
+        <div className="relative flex flex-wrap items-end justify-between gap-3 border-b border-dashed border-[var(--hairline)] pb-4">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[var(--accent-highlight)]">
+              {isAuto ? "Pune Auto Fare Ticket" : "Mandi Receipt · Scorecard"}
+            </p>
+            <h3 className="mt-1 font-serif text-[25px] font-semibold italic leading-tight text-[var(--ink-primary)] sm:text-[29px]">
               Your bargaining score
             </h3>
           </div>
-          <div className="flex shrink-0 items-baseline gap-1 rounded-2xl border border-paper/20 bg-paper/10 px-3 py-2">
-            <span className="font-display text-[30px] font-semibold leading-none tracking-tight text-marigold">
-              {total}
+          <div className="flex flex-col items-end gap-1.5">
+            <span
+              aria-hidden="true"
+              className="animate-stamp-slam inline-block rounded border-2 px-2.5 py-0.5 font-serif text-[12px] font-bold uppercase tracking-[0.18em]"
+              style={{
+                color: stampColor,
+                borderColor: stampColor,
+                backgroundColor: "rgba(0,0,0,0.35)",
+              }}
+            >
+              {stampText}
             </span>
-            <span className="text-xs font-bold text-paper/70">/ {maxTotal}</span>
+            <span className="text-xs font-semibold tabular-nums text-[var(--ink-muted)]">
+              {hasDeal ? `₹${price.dealPrice} / ${unit}` : `Opening ₹${startAsk}`}
+            </span>
           </div>
         </div>
+
         {scorecard.summaryHindi && (
-          <p
-            lang="hi"
-            className="mt-3 border-t border-paper/15 pt-2.5 text-[13px] font-medium leading-relaxed text-paper/85 sm:text-sm"
-          >
-            <span className="mr-2 inline-block rounded-md bg-paper/15 px-1.5 py-0.5 align-middle text-[10px] font-bold uppercase tracking-[0.12em] text-marigold">
+          <p lang="hi" className="mt-4 text-[14px] leading-relaxed text-[var(--ink-primary)] sm:text-[15px]">
+            <span className="mr-2 inline-block rounded border border-[var(--hairline)] px-1.5 py-0.5 align-middle text-[9.5px] font-bold uppercase tracking-[0.14em] text-[var(--accent-highlight)]">
               हिंदी
             </span>
             {scorecard.summaryHindi}
           </p>
         )}
-      </div>
 
-      <div className="px-4 py-4 sm:px-5">
-        {/* The price result, in the player's own words and the code's numbers */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-marigold/60 bg-marigold-soft/45 px-3.5 py-3">
-          <div className="min-w-0">
-            <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-ink-soft/85">
-              {hasDeal ? "Price you got" : "Price result"}
-            </p>
-            <p className="mt-1 font-display text-[26px] font-semibold leading-none tracking-tight text-forest">
-              {hasDeal ? (
-                <>
-                  ₹{price.dealPrice}
-                  <span className="font-sans text-sm font-bold text-ink-soft"> / {unit}</span>
-                </>
-              ) : (
-                "No deal"
-              )}
-            </p>
-            <p className="mt-1.5 text-xs font-semibold leading-snug text-ink-soft">
-              {hasDeal
-                ? saved > 0
-                  ? `₹${saved} below ${shopkeeper}’s ₹${startAsk} opening ${copy.askWord}.`
-                  : `You agreed at his opening ${copy.askWord} — no discount this time.`
-                : `${shopkeeper}’s final ${copy.askWord} was ₹${finalAsk}/${unit}.`}
-            </p>
-          </div>
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-forest/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em] text-forest">
-            {price.score ?? 0} / {price.max ?? 60} price pts
-          </span>
-        </div>
-
-        {/* 60 / 20 / 20 breakdown */}
-        <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
-          <ScoreBreakdown
-            title="Price"
+        <div className="mt-5 grid grid-cols-2 gap-3 border-y border-dashed border-[var(--hairline)] py-4 sm:grid-cols-4">
+          <RadialDial
+            label="Total"
+            value={total}
+            max={maxTotal}
+            detail={hasDeal ? (saved > 0 ? `Saved ₹${saved}` : "Agreed") : "No deal"}
+            color={dialMain}
+            size={88}
+            strokeWidth={6.5}
+            hero
+          />
+          <RadialDial
+            label="Price"
             weight={60}
-            score={price.score ?? 0}
+            value={price.score ?? 0}
             max={price.max ?? 60}
-            detail={priceDetail}
-            barClass="bg-marigold"
+            detail={hasDeal ? `₹${price.dealPrice}/${unit}` : "0 pts"}
+            color={dialHighlight}
           />
-          <ScoreBreakdown
-            title="Politeness"
+          <RadialDial
+            label="Politeness"
             weight={20}
-            score={politeness.score ?? 0}
+            value={politeness.score ?? 0}
             max={politeness.max ?? 20}
-            detail={politenessDetail}
-            barClass="bg-leaf"
+            detail={turns ? `${polite}P · ${neutral}N · ${rude}R` : "—"}
+            color="#4C9A52"
           />
-          <ScoreBreakdown
-            title="Marathi turns"
+          <RadialDial
+            label="Marathi"
             weight={20}
-            score={language.score ?? 0}
+            value={language.score ?? 0}
             max={language.max ?? 20}
-            detail={languageDetail}
-            barClass="bg-forest"
+            detail={languageTurns ? `${marathiTurns}/${languageTurns} turns` : "—"}
+            color="#FAF2EC"
           />
         </div>
 
-        {/* Three better phrases with Hindi meanings */}
         {phrases.length > 0 && (
           <div className="mt-5">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-              <h4 className="font-display text-[19px] font-semibold leading-tight text-forest">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h4 className="font-serif text-[20px] font-semibold italic text-[var(--ink-primary)]">
                 Three better phrases
               </h4>
-              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-soft/75">
-                Marathi + हिंदी meaning
+              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--ink-muted)]">
+                Next round with {shopkeeper}
               </span>
             </div>
-            <p className="mt-1 text-xs leading-relaxed text-ink-soft">
-              Try these lines next round to bargain more politely and clearly.
-            </p>
             <ol className="mt-3 space-y-2.5">
               {phrases.slice(0, 3).map((phrase, index) => (
                 <li
                   key={phrase.id ?? index}
-                  className="rounded-2xl border border-line bg-paper/40 px-3.5 py-3"
+                  className="phrase-flashcard rounded-xl border border-[var(--hairline-soft)] bg-black/25 px-4 py-3"
                 >
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-forest text-[10px] font-extrabold text-paper"
-                      aria-hidden="true"
-                    >
-                      {index + 1}
-                    </span>
-                    <span className="min-w-0 break-words text-[11px] font-bold uppercase tracking-[0.12em] text-forest">
-                      {phrase.label}
-                    </span>
+                  <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--accent-highlight)]">
+                    <span>0{index + 1}</span>
+                    <span className="text-[var(--ink-muted)]">{phrase.label}</span>
                   </div>
-                  <p
-                    lang="mr"
-                    className="mt-1.5 break-words text-[17px] font-semibold leading-[1.5] text-ink"
-                  >
+                  <p lang="mr" className="mt-1.5 text-[17px] font-semibold leading-[1.55] text-[var(--ink-primary)]">
                     {phrase.marathi}
                   </p>
-                  <p
-                    lang="hi"
-                    className="mt-1.5 break-words border-t border-dashed border-line pt-1.5 text-[13px] leading-relaxed text-ink-soft"
-                  >
-                    <span className="mr-2 inline-block rounded-md bg-card px-1.5 py-0.5 align-middle text-[10px] font-bold uppercase tracking-[0.12em] text-ink-soft">
-                      हिंदी
-                    </span>
+                  <p lang="hi" className="mt-1 text-[13px] leading-relaxed text-[var(--ink-muted)]">
                     {phrase.hindi}
                   </p>
-                  {phrase.tip && (
-                    <p className="mt-1.5 text-[11px] font-medium leading-snug text-ink-soft/85">{phrase.tip}</p>
-                  )}
+                  {phrase.tip && <p className="mt-1 text-[11px] italic text-[var(--ink-muted)]/90">{phrase.tip}</p>}
                 </li>
               ))}
             </ol>
           </div>
         )}
 
-        <div className="mt-4 flex flex-col gap-2.5 border-t border-dashed border-line pt-3.5 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-[11px] font-semibold leading-snug text-ink-soft/80">
-            {copy.samePlace}, fresh ₹{startAsk} opening {copy.askWord}. Replay to try for a better score.
+        <div className="mt-5 flex flex-col gap-2.5 border-t border-dashed border-[var(--hairline)] pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-[11px] text-[var(--ink-muted)]">
+            {copy.samePlace}, fresh ₹{startAsk} opening {copy.askWord}.
           </p>
-          <button
-            type="button"
-            onClick={() => onReplay?.()}
-            disabled={starting}
-            className="inline-flex h-11 w-full shrink-0 items-center justify-center gap-2 rounded-2xl bg-forest px-5 text-sm font-bold text-paper shadow-[0_14px_28px_-18px_rgba(23,63,43,0.95)] transition hover:-translate-y-0.5 hover:bg-forest-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 sm:w-auto"
-          >
-            {starting ? (
-              <span
-                className="h-4 w-4 animate-spin rounded-full border-2 border-paper/35 border-t-paper"
-                aria-hidden="true"
-              />
-            ) : (
-              <RetryIcon className="h-4 w-4" />
-            )}
-            {starting ? "Opening…" : "Replay round"}
-          </button>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <button
+              type="button"
+              onClick={handleShareCard}
+              className="inline-flex h-10 shrink-0 items-center justify-center rounded-full border border-[var(--hairline)] px-4 text-xs font-semibold text-[var(--ink-primary)] transition hover:border-[var(--accent-highlight)]"
+            >
+              {shared ? "Saved PNG!" : "Share result card"}
+            </button>
+            <button
+              type="button"
+              onClick={() => onReplay?.()}
+              disabled={starting}
+              className="tactile-cta inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-full px-5 text-xs font-bold text-[var(--accent-ink-on)] transition hover:-translate-y-0.5 disabled:opacity-50"
+              style={{ backgroundColor: "var(--accent-primary)" }}
+            >
+              {starting ? (
+                <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current/30 border-t-current" aria-hidden="true" />
+              ) : (
+                <RetryIcon className="h-3.5 w-3.5" />
+              )}
+              {starting ? "Opening…" : "Replay round"}
+            </button>
+          </div>
         </div>
       </div>
     </section>

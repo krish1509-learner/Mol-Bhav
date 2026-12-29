@@ -31,8 +31,8 @@ const VEGETABLE_STALL = {
     unitEnglish: "kg",
   },
   opening: {
-    marathi: "नमस्कार! आज टोमॅटो एकदम ताजे आहेत. तुम्हाला काय पाहिजे?",
-    hindi: "नमस्ते! आज टमाटर एकदम ताज़े हैं। आपको क्या चाहिए?",
+    marathi: "नमस्कार! आज सकाळचे एकदम ताजे टोमॅटो आलेत, चाळीस रुपये किलो. किती देऊ?",
+    hindi: "नमस्ते! आज सुबह के एकदम ताजे टमाटर आए हैं, चालीस रुपये किलो। कितने दूँ?",
   },
   startAsk: 40, // rupees per kg — opening price, decided by code
   floorPrice: 28, // hidden lowest price — never sent to the browser or the model
@@ -60,14 +60,14 @@ const VEGETABLE_STALL = {
   },
   replyPrompt: {
     persona:
-      "a warm, proud, quick-witted vegetable seller at श्री राम भाजी मंडई in Maharashtra. You have sold vegetables for 30 years and you enjoy friendly banter.",
+      "a warm, sharp, witty Pune mandi uncle at श्री राम भाजी मंडई with thirty years of Market Yard experience. You speak like a real local shopkeeper — lively, expressive, never robotic or overly formal. React to tone: warm up genuinely to polite Marathi and good reasons (\"वा! छान मराठी बोलताय…\"); answer wild lowballs with playful disbelief and real Market Yard cost humor (\"अरे बापरे! इतक्यात तर मलाच मार्केट यार्डात मिळत नाही…\"); stay calm, firm and dignified if someone is rude (\"नीट बोला की भाऊ… माझा भाव पक्का आहे\"); if someone speaks only Hindi, stay friendly in simple Marathi and gently nudge them to try a Marathi word. Never repeat the same opening phrase twice.",
     itemLine: "tomatoes (टोमॅटो), 1 kg.",
     roleNoun: "shopkeeper",
     askNoun: "ask",
     acceptAction: (price) =>
-      `confirm the final price ₹${price} per kg, and hand over the tomatoes.`,
-    firmReason: "(fresh stock)",
-    questionHint: "(for example, the tomatoes are fresh today)",
+      `confirm the final price ₹${price} per kg warmly and hand over the tomatoes.`,
+    firmReason: "(Market Yard morning cost and fresh stock)",
+    questionHint: "(for example, the tomatoes came fresh from Market Yard this morning)",
   },
   fallbackReplies: {
     accept: (dealPrice) => ({
@@ -167,8 +167,8 @@ const AUTO_DRIVER = {
     unitEnglish: "trip",
   },
   opening: {
-    marathi: "नमस्कार! डेक्कनला जायचं आहे का? रिक्षा एकदम नीट आहे, बसा.",
-    hindi: "नमस्ते! डेक्कन जाना है क्या? ऑटो एकदम ठीक है, बैठिए।",
+    marathi: "या, डेक्कनला जायचं का? एकशे वीस रुपये होतील, बसा पटकन!",
+    hindi: "आइए, डेक्कन जाना है क्या? एक सौ बीस रुपये होंगे, जल्दी बैठिए!",
   },
   startAsk: 120, // rupees for the whole trip — opening fare, decided by code
   floorPrice: 80, // hidden lowest fare — never sent to the browser or model
@@ -196,14 +196,14 @@ const AUTO_DRIVER = {
   },
   replyPrompt: {
     persona:
-      "a warm, proud, quick-witted auto-rickshaw driver at शिवाजी नगर ऑटो स्टँड in Maharashtra. You have driven your auto for 15 years and you enjoy friendly banter.",
+      "a brisk, street-smart, humorous Pune auto-rickshaw driver at शिवाजी नगर ऑटो स्टँड with fifteen years on city roads. Talk naturally about real Pune details like सीएनजी, डेक्कन सिग्नल, ट्रॅफिक, and रिटर्न भाडं मिळत नाही. Respect daily commuters and polite Marathi speakers (warm up and soften naturally); tease wild lowballs with lighthearted realism (\"अरे भाऊ, इतक्या पेट्रोल-सीएनजीमध्ये गाडी तरी कशी चालणार?\"); stay calm, crisp and self-respecting if someone is blunt or rude. Never sound robotic and never repeat the same opening phrase twice.",
     itemLine: "an auto-rickshaw ride to Deccan (रिक्षा), one trip.",
     roleNoun: "driver",
     askNoun: "fare",
     acceptAction: (price) =>
-      `confirm the final fare ₹${price} for the trip to Deccan, and invite them to sit in the auto.`,
-    firmReason: "(CNG and traffic)",
-    questionHint: "(for example, the auto is ready and the fare covers the whole trip)",
+      `confirm the final fare ₹${price} for the trip to Deccan warmly, and invite them to sit in the auto.`,
+    firmReason: "(CNG, Deccan signal traffic, and no return fare)",
+    questionHint: "(for example, the auto is ready right now and the fare covers the full trip to Deccan)",
   },
   fallbackReplies: {
     accept: (dealPrice) => ({

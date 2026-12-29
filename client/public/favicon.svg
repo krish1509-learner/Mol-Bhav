@@ -1,5 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="18" fill="#173f2b"/>
-  <circle cx="46" cy="18" r="7" fill="#f0b43c"/>
-  <text x="31" y="44" text-anchor="middle" font-family="'Mukta','Nirmala UI','Noto Sans Devanagari',sans-serif" font-size="32" font-weight="800" fill="#fbf6ec">मो</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#290B09" />
+      <stop offset="100%" stop-color="#120606" />
+    </linearGradient>
+    <linearGradient id="accent" x1="12" y1="10" x2="52" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F2B866" />
+      <stop offset="52%" stop-color="#E03126" />
+      <stop offset="100%" stop-color="#B81D18" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="18" fill="url(#bg)" />
+  <rect x="1.2" y="1.2" width="61.6" height="61.6" rx="16.8" stroke="url(#accent)" stroke-opacity="0.65" stroke-width="1.8" />
+  <path
+    d="M19 16h26c4.4 0 8 3.6 8 8v12c0 4.4-3.6 8-8 8H30l-9 7.2c-.8.6-2 .1-2-.9V44c-4.4 0-8-3.6-8-8V24c0-4.4 3.6-8 8-8Z"
+    fill="url(#accent)"
+    fill-opacity="0.18"
+    stroke="url(#accent)"
+    stroke-width="2.5"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M25.5 23.5h13M25.5 28.5h13M29 23.5c3.4 0 5.5 1.8 5.5 4.9 0 3.2-2.2 5.1-5.8 5.1h-2.2l6.8 6.8"
+    stroke="#FAF2EC"
+    stroke-width="2.7"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <circle cx="48" cy="16" r="3.2" fill="#4C9A52" />
 </svg>

@@ -1,11 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import gsap from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
+import Lenis from "lenis";
 
+import GuidedTour from "./components/GuidedTour.jsx";
 import { CheckIcon, CloseIcon, LightbulbIcon, MicIcon, RetryIcon, SendIcon } from "./components/Icons.jsx";
+import MolBhavLogo from "./components/MolBhavLogo.jsx";
 import Scorecard from "./components/Scorecard.jsx";
+import SplashLoader from "./components/SplashLoader.jsx";
 import VoiceNote from "./components/VoiceNote.jsx";
 import VoicePanel from "./components/VoicePanel.jsx";
+import { useAmbientCall } from "./hooks/useAmbientCall.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { apiError, readJson } from "./lib/api.js";
+import { playCoinClink } from "./lib/foley.js";
 import {
   copyForScene,
   DEFAULT_SCENE_ID,
@@ -15,59 +23,108 @@ import {
   startersForScene,
 } from "./lib/scenes.js";
 
-const MAX_CHARS = 500;
-const HOLD_MAX_SECONDS = 29; // Sarvam accepts at most 30 seconds per speech-to-text request.
+gsap.registerPlugin(ScrollTrigger);
 
+// Lazy-load Three.js stage so initial shutter paints in 0ms while 3D warms up behind it.
+const MarketStage3D = lazy(() => import("./components/MarketStage3D.jsx"));
+
+// Optional zero-code Kling AI video backdrop slot (kept false so zero 404 requests fire today).
+const ENABLE_VIDEO_BACKDROP = false;
+
+const MAX_CHARS = 500;
+const HOLD_MAX_SECONDS = 29;
+const TOUR_STORAGE_KEY = "molbhav_tour_done";
+const MUTE_STORAGE_KEY = "molbhav_muted";
 const DEVANAGARI_DIGITS = "०१२३४५६७८९";
 const PRICE_WORD_PATTERN = /रुपय|₹|rupee|\brs\.?\b/i;
 
-// Speaker IDs must match server/src/sarvam.js (bulbul:v4-flash Marathi personas).
 const VOICES = [
-  { id: "nilesh_mr_conversation", name: "Nilesh", style: "conversational" },
-  { id: "mukul_mr_stories", name: "Mukul", style: "storyteller" },
-  { id: "ishita_mr_conversational", name: "Ishita", style: "conversational" },
-  { id: "neha_mr_narration", name: "Neha", style: "narrator" },
+  { id: "nilesh_mr_conversation", name: "Nilesh", label: "Warm" },
+  { id: "mukul_mr_stories", name: "Mukul", label: "Storyteller" },
+  { id: "ishita_mr_conversational", name: "Ishita", label: "Clear" },
+  { id: "neha_mr_narration", name: "Neha", label: "Calm" },
 ];
 
-// Starter lines live in lib/scenes.js (one set per scene). Tapping one fills
-// the input so the learner can read the Hindi meaning before sending.
+// Plays FULL opening shutter on EVERY page load/reload (accessibility bypass only).
+function shouldShowShutter() {
+  if (typeof window === "undefined") return false;
+  try {
+    return !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return true;
+  }
+}
 
-// Turns Devanagari numerals into ASCII and lists the distinct numbers in a
-// transcript so the review strip can ask the player to confirm the amount.
+function readInitialMuted() {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(MUTE_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 function extractAmounts(text) {
   const normalized = text.replace(/[०-९]/g, (digit) => String(DEVANAGARI_DIGITS.indexOf(digit)));
   const matches = normalized.match(/\d+(?:[.,]\d+)?/g) ?? [];
-  const amounts = [];
+  const out = [];
   const seen = new Set();
-  for (const match of matches) {
-    const value = match.replace(",", ".");
-    if (seen.has(value)) continue;
-    seen.add(value);
-    amounts.push(value);
+  for (const m of matches) {
+    const val = m.replace(",", ".");
+    if (!seen.has(val)) {
+      seen.add(val);
+      out.push(val);
+    }
   }
-  return amounts;
+  return out;
 }
 
 function formatTimer(seconds) {
-  const whole = Math.max(0, Math.floor(seconds));
-  return `0:${String(whole).padStart(2, "0")}`;
+  return `0:${String(Math.max(0, Math.floor(seconds))).padStart(2, "0")}`;
 }
 
-function PipelineStep({ number, title, children }) {
+function TurnArcMini({ turnNumber, maxTurns }) {
+  const size = 34;
+  const stroke = 2.8;
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const pct = maxTurns > 0 ? Math.min(1, Math.max(0, turnNumber / maxTurns)) : 0;
   return (
-    <div className="flex items-start gap-3">
-      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-forest/15 bg-paper font-display text-xs font-semibold text-forest">
-        {number}
+    <div className="relative flex shrink-0 items-center justify-center" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" aria-hidden="true">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(255,248,236,0.16)" strokeWidth={stroke} />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke="var(--accent-highlight)"
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={c * (1 - pct)}
+          style={{ transition: "stroke-dashoffset 0.5s cubic-bezier(0.22, 1, 0.36, 1)" }}
+        />
+      </svg>
+      <span className="pointer-events-none absolute text-[9.5px] font-bold tabular-nums text-[var(--ink-primary)]">
+        {turnNumber}/{maxTurns}
       </span>
-      <div className="min-w-0">
-        <p className="text-sm font-bold leading-tight text-forest">{title}</p>
-        <p className="mt-1 text-xs leading-relaxed text-ink-soft">{children}</p>
-      </div>
     </div>
   );
 }
 
 export default function App() {
+  const [showSplash, setShowSplash] = useState(shouldShowShutter);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [muted, setMuted] = useState(readInitialMuted);
+  const [scrolled, setScrolled] = useState(false);
+  const [hasInteracted, setHasInteracted] = useState(false);
+  const [voiceMenuOpen, setVoiceMenuOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [wipeScene, setWipeScene] = useState(null); // "vegetable-stall" | "auto-driver" | null
+  const [scrollPct, setScrollPct] = useState(0);
+  const [letterboxOpen, setLetterboxOpen] = useState(false);
+
   // ——— Conversation state ———
   const [selectedSceneId, setSelectedSceneId] = useState(DEFAULT_SCENE_ID);
   const [conversation, setConversation] = useState(null);
@@ -78,26 +135,47 @@ export default function App() {
   const [startError, setStartError] = useState(null);
   const [sendError, setSendError] = useState(null);
 
-  // ——— Hint state (one suggested Marathi line + its Hindi meaning) ———
-  const [hint, setHint] = useState(null); // { id, label, marathi, hindi, tip, position, total }
+  // ——— Price odometer, floating delta & 3D reaction pulse ———
+  const [pricePulseKey, setPricePulseKey] = useState(0);
+  const [priceDropCount, setPriceDropCount] = useState(0);
+  const [lastDelta, setLastDelta] = useState(null);
+  const [reactionPulse, setReactionPulse] = useState(null);
+  const prevAskRef = useRef(null);
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+
+  // ——— Hint state ———
+  const [hint, setHint] = useState(null);
   const [hintLoading, setHintLoading] = useState(false);
   const [hintError, setHintError] = useState(null);
 
-  // ——— Voice state (one HTMLAudioElement plays one clip at a time) ———
+  // ——— Voice playback state ———
   const [speaker, setSpeaker] = useState(VOICES[0].id);
-  const [clips, setClips] = useState({}); // messageId -> { status, url?, error? }
+  const [clips, setClips] = useState({});
   const [activeClipId, setActiveClipId] = useState(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
 
+  const stageRef = useRef(null);
+  const heroRef = useRef(null);
+  const theatreRef = useRef(null);
+  const scrollProgressRef = useRef(0);
+  const lenisRef = useRef(null);
+  const topBarRef = useRef(null);
+  const botBarRef = useRef(null);
+  const watermarkRef = useRef(null);
   const audioRef = useRef(null);
   const textareaRef = useRef(null);
   const micButtonRef = useRef(null);
   const threadRef = useRef(null);
+  const pickerPillRef = useRef(null);
+  const pickerCometRef = useRef(null);
+  const pickerBtnRefs = useRef([]);
+  const pickerInitializedRef = useRef(false);
 
   const clipsRef = useRef({});
-  const controllersRef = useRef(new Map()); // messageId -> AbortController for in-flight TTS
+  const controllersRef = useRef(new Map());
   const activeClipIdRef = useRef(null);
   const speakerRef = useRef(VOICES[0].id);
   const roundSeqRef = useRef(0);
@@ -107,30 +185,152 @@ export default function App() {
   const hintLastIndexRef = useRef(0);
   const selectedSceneIdRef = useRef(DEFAULT_SCENE_ID);
 
-  // Scene metadata for the active conversation (or the scene being opened).
-  // Older mocked rounds omit the new fields, so normalizeScene fills safe defaults.
+  // Separate live ambient Marathi street calls (POST /api/tts)
+  const ambient = useAmbientCall({ muted });
+
   const viewScene = normalizeScene(conversation?.scene ?? { id: selectedSceneId });
   const sceneCopy = copyForScene(viewScene);
   const {
-    item,
     stallName,
     shopkeeperName: shopkeeper,
     shopkeeperEnglish,
     avatar,
     role,
     sceneLabel,
-    title: sceneTitle,
-    spot: sceneSpot,
     startAsk,
     footerLabel: sceneFooterLabel,
-    number: sceneNumber,
   } = viewScene;
   const starters = startersForScene(viewScene.id);
+  const currentVoice = VOICES.find((v) => v.id === speaker) ?? VOICES[0];
 
-  // ───────────────────────────────────────────────────────────────────────────
-  // Voice notes: fetch each shopkeeper line from /api/tts once, cache it as a
-  // blob URL, and play it through the single <audio> element at the bottom.
-  // ───────────────────────────────────────────────────────────────────────────
+  const toggleMute = () => {
+    setMuted((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(MUTE_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // ignore
+      }
+      if (next) ambient.stop();
+      return next;
+    });
+  };
+
+  // Sync theme-color meta tag dynamically for mobile browser chrome
+  useEffect(() => {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", viewScene.id === "auto-driver" ? "#141106" : "#180707");
+  }, [viewScene.id]);
+
+  // Lenis smooth cinema inertia scroll synced to GSAP ticker + ScrollTrigger
+  useEffect(() => {
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) return undefined;
+
+    const lenis = new Lenis({
+      duration: 1.05,
+      smoothWheel: true,
+      touchMultiplier: 1.4,
+    });
+    lenisRef.current = lenis;
+    lenis.on("scroll", ScrollTrigger.update);
+
+    const raf = (time) => {
+      lenis.raf(time * 1000);
+    };
+    gsap.ticker.add(raf);
+    gsap.ticker.lagSmoothing(0);
+
+    return () => {
+      gsap.ticker.remove(raf);
+      lenis.destroy();
+      lenisRef.current = null;
+    };
+  }, []);
+
+  // Sticky header opaque scrim toggle + filmstrip chapter progress rail
+  useEffect(() => {
+    const onScroll = () => {
+      setScrolled(window.scrollY > 10);
+      const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      setScrollPct(Math.max(0, Math.min(1, window.scrollY / max)));
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  // ScrollTrigger 3D camera choreography + Devanagari parallax watermark drift
+  useEffect(() => {
+    if (!heroRef.current) return undefined;
+    const ctx = gsap.context(() => {
+      ScrollTrigger.create({
+        trigger: heroRef.current,
+        start: "top top",
+        end: "bottom top",
+        scrub: true,
+        onUpdate: (self) => {
+          scrollProgressRef.current = self.progress;
+          if (watermarkRef.current) {
+            watermarkRef.current.style.transform = `translate3d(0, ${Math.round(self.progress * -90)}px, 0)`;
+          }
+        },
+      });
+    });
+    return () => ctx.revert();
+  }, []);
+
+  // Elastic motion-graphic slider pill + comet light-streak on scene switch
+  useLayoutEffect(() => {
+    const idx = SCENE_CHOICES.findIndex((c) => c.id === selectedSceneId);
+    const btn = pickerBtnRefs.current[idx];
+    const pill = pickerPillRef.current;
+    const comet = pickerCometRef.current;
+    if (!btn || !pill) return;
+
+    const place = (animate = false) => {
+      const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      const target = { x: btn.offsetLeft, width: btn.offsetWidth };
+      if (reduced || !animate) {
+        gsap.set(pill, target);
+        return;
+      }
+
+      gsap.killTweensOf(pill);
+      gsap
+        .timeline()
+        .to(pill, {
+          x: target.x,
+          width: target.width,
+          duration: 0.48,
+          ease: "power3.out",
+        })
+        .to(
+          pill,
+          { scaleX: 1.16, scaleY: 0.86, duration: 0.14, ease: "power2.out" },
+          0,
+        )
+        .to(
+          pill,
+          { scaleX: 1, scaleY: 1, duration: 0.42, ease: "elastic.out(1.2, 0.45)" },
+          0.14,
+        );
+
+      if (comet) {
+        gsap.fromTo(
+          comet,
+          { xPercent: -120, opacity: 0.95 },
+          { xPercent: 220, opacity: 0, duration: 0.52, ease: "power2.out" },
+        );
+      }
+    };
+
+    place(pickerInitializedRef.current);
+    pickerInitializedRef.current = true;
+    const onResize = () => place(false);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [selectedSceneId]);
 
   const setClipState = useCallback((id, next) => {
     const nextClips = { ...clipsRef.current };
@@ -140,7 +340,6 @@ export default function App() {
     setClips(nextClips);
   }, []);
 
-  // Stops playback and forgets which clip is loaded. Cached clips stay ready.
   const stopPlayback = useCallback(() => {
     const audio = audioRef.current;
     if (audio) audio.pause();
@@ -151,9 +350,6 @@ export default function App() {
     setDuration(0);
   }, []);
 
-  // ——— Voice input: hold the mic button, speak, let go (Sarvam Saaras v4) ———
-  // The hook records the clip and sends it to our /api/stt route. It never sends
-  // the line to the shopkeeper; the transcript goes into the text box for review.
   const voiceBlocked = !conversation || conversation.status !== "active" || sending || starting;
   const {
     status: voiceStatus,
@@ -171,15 +367,17 @@ export default function App() {
     blocked: voiceBlocked,
     maxSeconds: HOLD_MAX_SECONDS,
     maxChars: MAX_CHARS,
-    onRecordStart: stopPlayback, // Pause the shopkeeper so the mic hears only the player.
+    onRecordStart: () => {
+      ambient.stop();
+      stopPlayback();
+    },
   });
 
-  // ——— Hints: fetch one state-aware line from the server, with its meaning ———
   const cancelHintRequest = useCallback(() => {
     hintSeqRef.current += 1;
-    const controller = hintAbortRef.current;
+    const c = hintAbortRef.current;
     hintAbortRef.current = null;
-    if (controller) controller.abort();
+    if (c) c.abort();
   }, []);
 
   const resetHint = useCallback(() => {
@@ -195,7 +393,6 @@ export default function App() {
       if (!conversation || conversation.status !== "active" || sending || starting || voiceBusy) return;
       const requestedIndex = Number.isInteger(index) && index >= 0 ? index : 0;
       hintLastIndexRef.current = requestedIndex;
-
       cancelHintRequest();
       const seq = hintSeqRef.current;
       const controller = new AbortController();
@@ -203,102 +400,77 @@ export default function App() {
       setHint(null);
       setHintError(null);
       setHintLoading(true);
-
       try {
-        const response = await fetch(`/api/conversation/${conversation.id}/hint?index=${requestedIndex}`, {
+        const res = await fetch(`/api/conversation/${conversation.id}/hint?index=${requestedIndex}`, {
           signal: controller.signal,
         });
-        const payload = await readJson(response);
+        const payload = await readJson(res);
         if (seq !== hintSeqRef.current) return;
-
-        if (!response.ok || !payload?.hint) {
-          const error = apiError(
-            payload,
-            `Could not fetch a hint (server responded with ${response.status}).`,
-            "Check the server terminal, then try the hint again.",
-          );
-
-          // The round may have ended somewhere else: sync it and show the end card.
-          if (error.code === "ROUND_OVER" || error.code === "CONVERSATION_NOT_FOUND") {
-            if (error.code === "ROUND_OVER") {
-              try {
-                const res = await fetch(`/api/conversation/${conversation.id}`);
-                const data = await readJson(res);
-                if (seq !== hintSeqRef.current) return;
-                if (res.ok && data?.conversation) {
-                  setHintLoading(false);
-                  setConversation(data.conversation);
-                  return;
-                }
-              } catch {
-                // Fall through to the banner below.
-              }
-            }
-            if (seq !== hintSeqRef.current) return;
-            setHintLoading(false);
-            setSendError({
-              scope: "hint",
-              code: error.code,
-              message: error.message,
-              hint:
-                error.code === "CONVERSATION_NOT_FOUND"
-                  ? `Press New round in the ${sceneCopy.ledgerTitle.toLowerCase()} to start again.`
-                  : error.hint || "Press New round to keep bargaining.",
-            });
-            return;
-          }
-
-          throw error;
-        }
-
-        const nextHint = payload.hint;
-        if (!nextHint.marathi || !nextHint.hindi) {
-          throw new Error("The server sent an incomplete hint.");
-        }
+        if (!res.ok || !payload?.hint) throw apiError(payload, `Could not fetch a hint (${res.status}).`);
+        const nh = payload.hint;
         setHint({
-          id: String(nextHint.id ?? "hint"),
-          label: String(nextHint.label ?? "Hint"),
-          marathi: String(nextHint.marathi),
-          hindi: String(nextHint.hindi),
-          tip: String(nextHint.tip ?? ""),
-          position: Number.isInteger(nextHint.position) && nextHint.position >= 0 ? nextHint.position : 0,
-          total: Number.isInteger(nextHint.total) && nextHint.total > 0 ? nextHint.total : 1,
+          id: String(nh.id ?? "hint"),
+          label: String(nh.label ?? "Hint"),
+          marathi: String(nh.marathi),
+          hindi: String(nh.hindi),
+          tip: String(nh.tip ?? ""),
+          position: Number.isInteger(nh.position) ? nh.position : 0,
+          total: Number.isInteger(nh.total) && nh.total > 0 ? nh.total : 1,
         });
         setHintLoading(false);
       } catch (caught) {
         if (seq !== hintSeqRef.current || caught?.name === "AbortError") return;
-        const unreachable = caught instanceof TypeError;
         setHintLoading(false);
-        setHintError({
-          message: unreachable
-            ? "Could not reach the Mol-Bhav server."
-            : caught?.message || "Could not fetch a hint right now.",
-          hint: unreachable
-            ? "Make sure the backend is running, then try the hint again."
-            : caught?.hint || "Try again in a moment, or type your own line.",
-        });
+        setHintError({ message: caught?.message || "Could not fetch a hint." });
       } finally {
         if (hintAbortRef.current === controller) hintAbortRef.current = null;
       }
     },
-    [cancelHintRequest, conversation, sceneCopy.ledgerTitle, sending, starting, voiceBusy],
+    [cancelHintRequest, conversation, sending, starting, voiceBusy],
   );
 
-  // A new round or a changed ask/turn makes an old hint stale.
   useEffect(() => {
     resetHint();
   }, [conversation?.id, conversation?.askPrice, conversation?.turnNumber, conversation?.status, resetHint]);
 
-  // Aborts recordings, revokes blob URLs, and stops playback (used for a new round or voice).
+  // Price drop foley coin clink + floating delta + 3D reaction pulse
+  useEffect(() => {
+    const cur = conversation?.askPrice;
+    if (!Number.isFinite(cur)) {
+      prevAskRef.current = null;
+      return undefined;
+    }
+    if (prevAskRef.current !== null && cur < prevAskRef.current) {
+      const diff = prevAskRef.current - cur;
+      setLastDelta(diff);
+      setPricePulseKey((k) => k + 1);
+      setPriceDropCount((c) => c + 1);
+      setReactionPulse({ id: Date.now(), mood: "warm" });
+      playCoinClink(mutedRef.current);
+      const t = window.setTimeout(() => setLastDelta(null), 1750);
+      prevAskRef.current = cur;
+      return () => window.clearTimeout(t);
+    }
+    if (prevAskRef.current !== null && cur === prevAskRef.current && (conversation?.turnNumber ?? 0) > 0) {
+      setReactionPulse({ id: Date.now(), mood: "firm" });
+    }
+    prevAskRef.current = cur;
+    return undefined;
+  }, [conversation?.id, conversation?.askPrice, conversation?.turnNumber]);
+
+  useEffect(() => {
+    prevAskRef.current = null;
+    setLastDelta(null);
+  }, [selectedSceneId]);
+
   const cleanupVoice = useCallback(() => {
-    for (const controller of controllersRef.current.values()) controller.abort();
+    for (const c of controllersRef.current.values()) c.abort();
     controllersRef.current.clear();
     for (const clip of Object.values(clipsRef.current)) {
       if (clip?.url) URL.revokeObjectURL(clip.url);
     }
     clipsRef.current = {};
     setClips({});
-
     activeClipIdRef.current = null;
     const audio = audioRef.current;
     if (audio) {
@@ -312,41 +484,36 @@ export default function App() {
     setDuration(0);
   }, []);
 
-  const playClipUrl = useCallback(async (clipId, url) => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    audio.pause();
-    activeClipIdRef.current = clipId;
-    setActiveClipId(clipId);
-    setCurrentTime(0);
-    setDuration(0);
-    audio.src = url;
-    try {
-      await audio.play();
-    } catch {
-      // Autoplay blocked or interrupted — the voice bar stays ready with a Play button.
-      if (activeClipIdRef.current === clipId) setIsPlaying(false);
-    }
-  }, []);
+  const playClipUrl = useCallback(
+    async (clipId, url) => {
+      ambient.stop();
+      const audio = audioRef.current;
+      if (!audio) return;
+      audio.pause();
+      activeClipIdRef.current = clipId;
+      setActiveClipId(clipId);
+      setCurrentTime(0);
+      setDuration(0);
+      audio.src = url;
+      try {
+        await audio.play();
+      } catch {
+        if (activeClipIdRef.current === clipId) setIsPlaying(false);
+      }
+    },
+    [ambient],
+  );
 
   const playClip = useCallback(
     async (message, { autoplay = true } = {}) => {
       const { id, marathi } = message;
       const audio = audioRef.current;
       if (!audio || !id || !marathi) return;
-
       const existing = clipsRef.current[id];
       if (existing?.status === "loading") return;
 
-      // Only one voice clip at a time: cancel any other in-flight recording.
-      for (const [otherId, otherController] of [...controllersRef.current.entries()]) {
-        if (otherId === id) continue;
-        otherController.abort();
-        controllersRef.current.delete(otherId);
-        setClipState(otherId, { status: "idle" });
-      }
+      ambient.stop();
 
-      // Already recorded: toggle (same clip) or switch to it (another clip).
       if (existing?.status === "ready" && existing.url) {
         if (activeClipIdRef.current === id) {
           if (audio.paused) {
@@ -356,422 +523,212 @@ export default function App() {
             } catch {
               setIsPlaying(false);
             }
-          } else {
-            audio.pause();
-          }
+          } else audio.pause();
         } else {
           await playClipUrl(id, existing.url);
         }
         return;
       }
 
-      // Not recorded yet (idle or previous error): ask our server for fresh audio.
       stopPlayback();
-      controllersRef.current.get(id)?.abort();
       const controller = new AbortController();
       controllersRef.current.set(id, controller);
       setClipState(id, { status: "loading" });
 
       try {
-        const response = await fetch("/api/tts", {
+        const res = await fetch("/api/tts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text: marathi, speaker: speakerRef.current }),
           signal: controller.signal,
         });
-
-        if (!response.ok) {
-          const payload = await readJson(response);
-          throw apiError(
-            payload,
-            `Voice generation failed (server responded with ${response.status}).`,
-            "Check the server terminal for the exact error, then tap play to try again.",
-          );
-        }
-
-        const blob = await response.blob();
-        if (!blob.size) {
-          throw apiError(null, "The server returned empty audio.", "Tap play to try again.");
-        }
-
-        if (controllersRef.current.get(id) !== controller) return; // Cancelled meanwhile.
+        if (!res.ok) throw apiError(await readJson(res), `Voice failed (${res.status}).`);
+        const blob = await res.blob();
+        if (!blob.size) throw apiError(null, "Empty audio.");
+        if (controllersRef.current.get(id) !== controller) return;
         controllersRef.current.delete(id);
-
         const url = URL.createObjectURL(blob);
         setClipState(id, { status: "ready", url });
         if (autoplay) await playClipUrl(id, url);
       } catch (caught) {
-        if (controllersRef.current.get(id) !== controller) return; // Cancelled meanwhile.
+        if (controllersRef.current.get(id) !== controller) return;
         controllersRef.current.delete(id);
         if (caught?.name === "AbortError") return;
-
-        const unreachable = caught instanceof TypeError; // fetch() itself failed
-        setClipState(id, {
-          status: "error",
-          error: {
-            message: unreachable
-              ? "Could not reach the Mol-Bhav server."
-              : caught?.message || "Voice generation failed.",
-            hint: unreachable
-              ? "Make sure the backend is running, then tap play to try again."
-              : caught?.hint || "Check the server terminal, then tap play to try again.",
-          },
-        });
+        setClipState(id, { status: "error", error: { message: caught?.message || "Voice failed." } });
       }
     },
-    [playClipUrl, setClipState, stopPlayback],
+    [ambient, playClipUrl, setClipState, stopPlayback],
   );
 
-  const handleAudioPlay = useCallback(() => setIsPlaying(true), []);
-  const handleAudioPause = useCallback(() => setIsPlaying(false), []);
-
-  const handleAudioTimeUpdate = useCallback((event) => {
-    setCurrentTime(event.currentTarget.currentTime);
-  }, []);
-
-  const handleAudioLoadedMetadata = useCallback((event) => {
-    const value = Number(event.currentTarget.duration);
-    setDuration(Number.isFinite(value) ? value : 0);
-  }, []);
-
-  const handleAudioEnded = useCallback(() => {
-    setIsPlaying(false);
-    setCurrentTime(0);
-    const audio = audioRef.current;
-    if (audio) audio.currentTime = 0;
-  }, []);
-
-  const handleAudioError = useCallback(() => {
-    const id = activeClipIdRef.current;
-    const audio = audioRef.current;
-    if (!id || !audio) return; // Ignore cleanup noise.
-
-    const clip = clipsRef.current[id];
-    if (clip?.url) URL.revokeObjectURL(clip.url);
-    setClipState(id, {
-      status: "error",
-      error: {
-        message: "The audio could not be played.",
-        hint: `Tap play to record ${shopkeeperEnglish}’s line again.`,
-      },
-    });
-
-    activeClipIdRef.current = null;
-    audio.removeAttribute("src");
-    setActiveClipId(null);
-    setIsPlaying(false);
-    setCurrentTime(0);
-    setDuration(0);
-  }, [setClipState, shopkeeperEnglish]);
-
-  function handleSeek(nextTime) {
-    const audio = audioRef.current;
-    if (!audio) return;
-    audio.currentTime = nextTime;
-    setCurrentTime(nextTime);
-  }
-
-  function handleSpeakerChange(nextSpeaker) {
-    if (nextSpeaker === speakerRef.current) return;
-    speakerRef.current = nextSpeaker;
-    setSpeaker(nextSpeaker);
-    cleanupVoice(); // Recorded clips are cleared; press play to hear them in the new voice.
-  }
-
-  // ───────────────────────────────────────────────────────────────────────────
-  // Conversation: start a round, send a line, keep history on the server.
-  // ───────────────────────────────────────────────────────────────────────────
-
   const startNewRound = useCallback(
-    async (sceneIdArg) => {
-      const requestedSceneId = typeof sceneIdArg === "string" ? sceneIdArg : selectedSceneIdRef.current;
-      const requestedScene = sceneMetaForId(requestedSceneId);
-      const switchingScene = Boolean(conversation && conversation.scene?.id !== requestedScene.id);
+    async (sceneIdArg, { triggerAmbient = false } = {}) => {
+      const requestedId = typeof sceneIdArg === "string" ? sceneIdArg : selectedSceneIdRef.current;
+      const requestedScene = sceneMetaForId(requestedId);
+      const switching = Boolean(conversation && conversation.scene?.id !== requestedScene.id);
 
       const seq = roundSeqRef.current + 1;
       roundSeqRef.current = seq;
       selectedSceneIdRef.current = requestedScene.id;
       setSelectedSceneId(requestedScene.id);
 
-      cancelVoice(); // Stop any recording, upload or transcript review from the old round.
-      resetHint(); // Drop any hint from the old round.
+      cancelVoice();
+      resetHint();
       setStarting(true);
       setStartError(null);
       setSendError(null);
-
-      // When changing scenes, clear the old conversation straight away so the
-      // loading card and header match the newly chosen scene.
-      if (switchingScene) {
+      if (switching) {
         cleanupVoice();
         setConversation(null);
       }
 
       try {
-        const response = await fetch("/api/conversation", {
+        const res = await fetch("/api/conversation", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ scene: requestedScene.id }),
         });
-        const payload = await readJson(response);
-        if (!response.ok || !payload?.conversation) {
-          throw apiError(
-            payload,
-            `Could not open ${requestedScene.shopkeeperEnglish}’s ${requestedScene.spot} (server responded with ${response.status}).`,
-            "Check that the backend is running, then try again.",
-          );
-        }
-        if (seq !== roundSeqRef.current) return; // A newer round request replaced this one.
-
+        const payload = await readJson(res);
+        if (!res.ok || !payload?.conversation) throw apiError(payload, `Could not open round (${res.status}).`);
+        if (seq !== roundSeqRef.current) return;
         cleanupVoice();
         setConversation(payload.conversation);
-        const returnedSceneId = payload.conversation.scene?.id;
-        if (typeof returnedSceneId === "string") {
-          const returnedScene = sceneMetaForId(returnedSceneId);
-          if (returnedScene.id === returnedSceneId) {
-            selectedSceneIdRef.current = returnedScene.id;
-            setSelectedSceneId(returnedScene.id);
-          }
-        }
         setStarting(false);
         setSending(false);
         setPendingText(null);
         setText("");
-        setStartError(null);
-        setSendError(null);
+        if (triggerAmbient) void ambient.playCall(requestedScene.id);
       } catch (caught) {
         if (seq !== roundSeqRef.current) return;
-        const unreachable = caught instanceof TypeError;
         setStarting(false);
         setStartError({
           scope: "start",
-          code: unreachable ? "SERVER_UNREACHABLE" : caught?.code || "START_FAILED",
-          message: unreachable
-            ? "Could not reach the Mol-Bhav server."
-            : caught?.message || `Could not open ${requestedScene.shopkeeperEnglish}’s ${requestedScene.spot}.`,
-          hint: unreachable
-            ? "Make sure the backend is running (npm run dev in the project folder), then try again."
-            : caught?.hint || "Check the server terminal, then try again.",
+          message: caught instanceof TypeError ? "Could not reach the Mol-Bhav server." : caught?.message || "Error.",
+          hint: "Make sure the server is running, then try again.",
         });
       }
     },
-    [cancelVoice, cleanupVoice, conversation, resetHint],
+    [ambient, cancelVoice, cleanupVoice, conversation, resetHint],
   );
+
+  const handleShutterComplete = () => {
+    setShowSplash(false);
+    setLetterboxOpen(true);
+    // Retract widescreen 2.39:1 cinema letterbox bars cleanly right after shutter opens
+    if (topBarRef.current && botBarRef.current) {
+      gsap.to([topBarRef.current, botBarRef.current], {
+        scaleY: 0,
+        duration: 0.72,
+        ease: "power3.inOut",
+        onComplete: () => setLetterboxOpen(false),
+      });
+    }
+    void ambient.playCall("vegetable-stall");
+    try {
+      if (!localStorage.getItem(TOUR_STORAGE_KEY)) {
+        window.setTimeout(() => setTourOpen(true), 780);
+      }
+    } catch {
+      // ignore
+    }
+  };
 
   function handleSceneSelect(sceneId) {
     if (starting || sending || voiceBusy) return;
     if (sceneId === selectedSceneIdRef.current && conversation) return;
-    startNewRound(sceneId);
+    ambient.stop();
+
+    // Cinematic optical wipe (Crimson iris for Tomato / Headlight sweep for Auto)
+    setWipeScene(sceneId);
+    window.setTimeout(() => setWipeScene(null), 760);
+
+    startNewRound(sceneId, { triggerAmbient: true });
+  }
+
+  function handleScrollToTheatre(e) {
+    e?.preventDefault?.();
+    ambient.stop();
+    theatreRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   async function submitLine(rawText) {
     const cleanText = rawText.replace(/\s+/g, " ").trim();
     if (!cleanText || !conversation || conversation.status !== "active" || sending || starting || voiceBusy) return;
-
-    resetHint(); // The ask may change after this line, so the old hint is stale.
+    ambient.stop();
+    resetHint();
     setSending(true);
     setPendingText(cleanText);
     setSendError(null);
     setStartError(null);
     setText("");
-    dismissVoice(); // The line is on its way; any "we heard this" note has done its job.
+    dismissVoice();
 
     try {
-      const response = await fetch(`/api/conversation/${conversation.id}/messages`, {
+      const res = await fetch(`/api/conversation/${conversation.id}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: cleanText }),
       });
-      const payload = await readJson(response);
-
-      if (!response.ok) {
-        throw apiError(
-          payload,
-          `${shopkeeperEnglish} could not answer (server responded with ${response.status}).`,
-          "Wait a moment, then try sending your line again.",
-        );
-      }
-      if (!payload?.conversation) {
-        throw apiError(null, `${shopkeeperEnglish}’s reply came back empty.`, "Try sending your line again.");
-      }
-
+      const payload = await readJson(res);
+      if (!res.ok) throw apiError(payload, `${shopkeeperEnglish} could not answer (${res.status}).`);
       setConversation(payload.conversation);
       setPendingText(null);
       setSending(false);
-
-      // Auto-record and auto-play the shopkeeper's new reply.
+      if (payload.conversation?.endReason === "deal") setReactionPulse({ id: Date.now(), mood: "deal" });
       if (payload.reply) playClip(payload.reply, { autoplay: true });
     } catch (caught) {
-      const unreachable = caught instanceof TypeError;
-      const code = unreachable ? "SERVER_UNREACHABLE" : caught?.code || "REQUEST_FAILED";
-
       setPendingText(null);
       setSending(false);
       setSendError({
         scope: "send",
-        code,
-        message: unreachable
-          ? "Could not reach the Mol-Bhav server."
-          : caught?.message || `${shopkeeperEnglish} could not answer.`,
-        hint: unreachable
-          ? "Make sure the backend is running, then press Try again."
-          : caught?.hint || "Try sending your line again.",
+        code: caught?.code || "REQUEST_FAILED",
+        message: caught instanceof TypeError ? "Could not reach the server." : caught?.message || "Could not send.",
+        hint: "Try sending your line again.",
       });
-      setText(cleanText); // Restore the player's line so nothing is lost.
-
-      // If the server says the round is already over, sync our copy of the round.
-      if (code === "ROUND_OVER") {
-        try {
-          const res = await fetch(`/api/conversation/${conversation.id}`);
-          if (res.ok) {
-            const data = await readJson(res);
-            if (data?.conversation) setConversation(data.conversation);
-          }
-        } catch {
-          // Keep the error banner; the New round button still works.
-        }
-      }
-
+      setText(cleanText);
       requestAnimationFrame(() => textareaRef.current?.focus());
     }
   }
 
-  function handleSubmit(event) {
-    event.preventDefault();
-    submitLine(text);
-  }
-
-  function handleTextKeyDown(event) {
-    if (event.key !== "Enter" || event.shiftKey) return;
-    if (event.nativeEvent.isComposing) return; // Let IME users finish composing.
-    event.preventDefault();
-    submitLine(text);
-  }
-
-  function handleStarter(starter) {
-    if (sending || starting || voiceBusy) return;
-    resetHint();
-    dismissVoice();
-    setText(starter.marathi);
-    setStartError(null);
-    setSendError(null);
-    requestAnimationFrame(() => {
-      const input = textareaRef.current;
-      if (!input) return;
-      input.focus();
-      const end = input.value.length;
-      input.setSelectionRange(end, end);
-    });
-  }
-
-  function handleUseHint() {
-    if (!hint || sending || starting || voiceBusy) return;
-    const line = hint.marathi;
-    resetHint();
-    dismissVoice();
-    setText(line);
-    setStartError(null);
-    setSendError(null);
-    requestAnimationFrame(() => {
-      const input = textareaRef.current;
-      if (!input) return;
-      input.focus();
-      const end = input.value.length;
-      input.setSelectionRange(end, end);
-    });
-  }
-
-  function handleAnotherHint() {
-    if (!hint || hint.total <= 1) return;
-    requestHint((hint.position + 1) % hint.total);
-  }
-
-  function handleRetryHint() {
-    requestHint(hintLastIndexRef.current);
-  }
-
-  // ——— Hold-to-talk mic button handlers ———
-  function clearMicPointer(event) {
+  const clearMicPointer = (e) => {
     try {
-      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      }
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
-      // Pointer capture is best-effort.
+      // ignore
     }
-  }
-
-  function handleMicPointerDown(event) {
-    if (event.pointerType === "mouse" && event.button !== 0) return;
-    if (voiceBlocked || voiceBusy) return;
-    event.preventDefault(); // Stop text selection / long-press menus while holding.
-    try {
-      event.currentTarget.focus({ preventScroll: true });
-    } catch {
-      // Focus is best-effort.
-    }
-    try {
-      event.currentTarget.setPointerCapture?.(event.pointerId);
-    } catch {
-      // Pointer capture is best-effort; pointerup on the button still works.
-    }
-    startVoiceHold();
-  }
-
-  function handleMicPointerUp(event) {
-    clearMicPointer(event);
-    endVoiceHold();
-  }
-
-  function handleMicPointerCancel(event) {
-    clearMicPointer(event);
-    endVoiceHold();
-  }
-
-  function handleMicKeyDown(event) {
-    if (event.key !== " " && event.key !== "Enter") return;
-    event.preventDefault(); // Stop Space from scrolling and Enter from firing a click.
-    if (event.repeat || voiceBlocked || voiceBusy) return;
-    startVoiceHold();
-  }
-
-  function handleMicKeyUp(event) {
-    if (event.key !== " " && event.key !== "Enter") return;
-    event.preventDefault();
-    endVoiceHold();
-  }
-
-  // Screen-reader / assistive-tech activation arrives as a click with detail 0
-  // (mouse and touch use pointerdown/pointerup above). It toggles recording.
-  function handleMicClick(event) {
-    if (event.detail !== 0 || voiceBlocked) return;
-    if (voiceBusy) {
-      if (voiceStatus === "recording" || voiceStatus === "requesting") endVoiceHold();
-      return;
-    }
-    startVoiceHold();
-  }
-
-  function handleRetryVoice() {
-    const transcript = voiceResult?.transcript ?? "";
-    remindVoice();
-    if (transcript) setText((current) => (current === transcript ? "" : current));
-    requestAnimationFrame(() => micButtonRef.current?.focus());
-  }
-
+  };
   const holdHandlers = {
-    onPointerDown: handleMicPointerDown,
-    onPointerUp: handleMicPointerUp,
-    onPointerCancel: handleMicPointerCancel,
-    onKeyDown: handleMicKeyDown,
-    onKeyUp: handleMicKeyUp,
-    onClick: handleMicClick,
-    onBlur: () => {
-      if (voiceStatus === "requesting" || voiceStatus === "recording") endVoiceHold();
+    onPointerDown: (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (voiceBlocked || voiceBusy) return;
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      } catch {
+        // ignore
+      }
+      startVoiceHold();
     },
-    onContextMenu: (event) => event.preventDefault(),
+    onPointerUp: (e) => {
+      clearMicPointer(e);
+      endVoiceHold();
+    },
+    onPointerCancel: (e) => {
+      clearMicPointer(e);
+      endVoiceHold();
+    },
+    onKeyDown: (e) => {
+      if (e.key !== " " && e.key !== "Enter") return;
+      e.preventDefault();
+      if (!e.repeat && !voiceBlocked && !voiceBusy) startVoiceHold();
+    },
+    onKeyUp: (e) => {
+      if (e.key !== " " && e.key !== "Enter") return;
+      e.preventDefault();
+      endVoiceHold();
+    },
+    onContextMenu: (e) => e.preventDefault(),
   };
 
-  // Put each fresh transcript into the text box so it can be checked and edited.
   useEffect(() => {
     if (!voiceResult) return;
     resetHint();
@@ -779,54 +736,18 @@ export default function App() {
     setSendError(null);
   }, [voiceResult, resetHint]);
 
-  // Starting or failing a voice take replaces any old send error (one error at a time).
-  useEffect(() => {
-    if (voiceStatus === "requesting" || voiceStatus === "error") setSendError(null);
-  }, [voiceStatus]);
-
-  // Alt-tabbing or a notification stealing focus should still finish the take.
-  useEffect(() => {
-    if (voiceStatus !== "requesting" && voiceStatus !== "recording") return undefined;
-    const stopHold = () => endVoiceHold();
-    window.addEventListener("blur", stopHold);
-    return () => window.removeEventListener("blur", stopHold);
-  }, [voiceStatus, endVoiceHold]);
-
-  // Open Ramu Kaka's stall once on mount (the ref guard survives React StrictMode).
   useEffect(() => {
     if (didInitRef.current) return;
     didInitRef.current = true;
-    startNewRound();
+    startNewRound(DEFAULT_SCENE_ID, { triggerAmbient: false });
   }, [startNewRound]);
 
-  // If the page unmounts mid-recording, cancel requests and free blob URLs.
-  useEffect(
-    () => () => {
-      hintSeqRef.current += 1;
-      const hintController = hintAbortRef.current;
-      hintAbortRef.current = null;
-      if (hintController) hintController.abort();
-
-      for (const controller of controllersRef.current.values()) controller.abort();
-      controllersRef.current.clear();
-      for (const clip of Object.values(clipsRef.current)) {
-        if (clip?.url) URL.revokeObjectURL(clip.url);
-      }
-      clipsRef.current = {};
-    },
-    [],
-  );
-
-  // Keep the newest message / thinking bubble in view inside the thread.
   useEffect(() => {
-    const thread = threadRef.current;
-    if (thread) thread.scrollTop = thread.scrollHeight;
+    const t = threadRef.current;
+    if (t) t.scrollTop = t.scrollHeight;
   }, [conversation?.id, conversation?.messages?.length, pendingText, sending, starting]);
 
-  // ───────────────────────────────────────────────────────────────────────────
-  // Derived view values
-  // ───────────────────────────────────────────────────────────────────────────
-
+  // ─── Derived view state ───────────────────────────────────────────────────
   const messages = conversation?.messages ?? [];
   const turnNumber = conversation?.turnNumber ?? 0;
   const maxTurns = conversation?.maxTurns ?? viewScene.maxTurns;
@@ -837,1052 +758,942 @@ export default function App() {
   const isActiveRound = conversation?.status === "active";
   const isDeal = isFinished && endReason === "deal";
   const isWalkAway = isFinished && endReason === "walk_away";
-  const hasDealPrice = isDeal && Number.isFinite(dealPrice);
-  const savedAmount = hasDealPrice ? Math.max(0, startAsk - dealPrice) : 0;
-  const hintOpen = Boolean(hint) || hintLoading || Boolean(hintError);
-  const showStarters =
-    Boolean(conversation) &&
-    isActiveRound &&
-    turnNumber === 0 &&
-    !sending &&
-    !starting &&
-    voiceStatus === "idle" &&
-    !hintOpen;
+  const savedAmount = isDeal && Number.isFinite(dealPrice) ? Math.max(0, startAsk - dealPrice) : 0;
   const canSend =
     Boolean(conversation) && isActiveRound && !sending && !starting && !voiceBusy && text.trim().length > 0;
   const canTalk = Boolean(conversation) && isActiveRound && !sending && !starting;
   const canHint = Boolean(conversation) && isActiveRound && !sending && !starting && !voiceBusy;
+  const showStarters =
+    Boolean(conversation) && isActiveRound && turnNumber === 0 && !sending && !starting && voiceStatus === "idle" && !hint;
 
   const reviewTranscript = voiceResult?.transcript ?? "";
   const reviewAmounts = voiceResult ? extractAmounts(reviewTranscript) : [];
   const reviewAmountsArePrices = voiceResult ? PRICE_WORD_PATTERN.test(reviewTranscript) : false;
 
-  // Mic button label + colours for each voice state.
-  let micLabel = "Hold to speak";
-  let micClasses =
-    "border border-marigold/80 bg-marigold-soft/70 text-forest shadow-[0_12px_24px_-18px_rgba(23,63,43,0.7)] hover:border-forest/25 hover:bg-marigold-soft";
-  if (voiceStatus === "requesting") {
-    micLabel = "Waiting for mic…";
-    micClasses = "border border-marigold/80 bg-marigold-soft/70 text-forest";
-  } else if (voiceStatus === "recording") {
-    micLabel = `Listening… ${formatTimer(voiceSeconds)}`;
-    micClasses = "border border-chili bg-chili text-white shadow-[0_16px_30px_-16px_rgba(200,69,42,0.9)]";
-  } else if (voiceStatus === "transcribing") {
-    micLabel = "Transcribing…";
-    micClasses = "border border-line bg-paper text-ink-soft";
-  } else if (voiceStatus === "review" || voiceStatus === "error") {
-    micLabel = "Hold to retry";
-  }
+  let stageMode = "idle";
+  if (isDeal) stageMode = "deal";
+  else if (voiceStatus === "recording" || voiceStatus === "requesting") stageMode = "listening";
+  else if (sending || voiceStatus === "transcribing") stageMode = "thinking";
+  else if (isPlaying) stageMode = "speaking";
 
-  // Small status line inside the text box, next to the character count.
-  let voiceFooter = (
-    <>
-      <MicIcon className="h-3.5 w-3.5 shrink-0" />
-      <span className="truncate">Hold mic to speak</span>
-    </>
-  );
-  if (voiceStatus === "requesting") {
-    voiceFooter = <span className="truncate">Waiting for mic…</span>;
-  } else if (voiceStatus === "recording") {
-    voiceFooter = <span className="truncate text-chili-deep">Listening…</span>;
-  } else if (voiceStatus === "transcribing") {
-    voiceFooter = <span className="truncate">Transcribing…</span>;
-  } else if (voiceStatus === "review") {
-    voiceFooter = <span className="truncate">Check it, then Send</span>;
-  } else if (voiceStatus === "error") {
-    voiceFooter = <span className="truncate">Voice input needs a retry</span>;
-  } else if (voiceNotice) {
-    voiceFooter = <span className="truncate">Ready — hold the mic</span>;
-  }
+  let moodLabel = "Opening quote";
+  if (isDeal) moodLabel = "Deal!";
+  else if (isWalkAway) moodLabel = "Goodbye";
+  else if (turnNumber >= maxTurns - 1 && isActiveRound) moodLabel = "Last chance";
+  else if (askPrice < startAsk) moodLabel = "Warming up";
+  else if (turnNumber > 0) moodLabel = "Firm";
 
-  const bannerError = startError ?? sendError;
-  const needsNewRound = Boolean(
-    sendError && !startError && ["ROUND_OVER", "CONVERSATION_NOT_FOUND"].includes(sendError.code),
-  );
-  const bannerActionLabel = needsNewRound ? "New round" : "Try again";
+  let guideLine = `Speak or type to negotiate — ${maxTurns - turnNumber} turns left.`;
+  if (voiceStatus === "recording") guideLine = "Listening… release the mic button when finished.";
+  else if (voiceStatus === "review") guideLine = "Review your words and ₹ amount below before sending.";
+  else if (turnNumber === maxTurns - 1 && isActiveRound) guideLine = "Final turn — accept the rate or make your best offer.";
+  else if (isFinished) guideLine = "Round complete — see your score and 3 better Marathi phrases below.";
 
   let stallLabel = sceneCopy.atPlace;
-  let stallDot = "bg-leaf";
+  let stallDot = "bg-[#4C9A52]";
   let stallBusy = false;
   if (starting) {
-    stallLabel = conversation ? "Opening a new round" : sceneCopy.openingPlace;
-    stallDot = "bg-marigold";
+    stallLabel = conversation ? "Opening new round" : sceneCopy.openingPlace;
+    stallDot = "bg-[var(--accent-highlight)]";
     stallBusy = true;
   } else if (sending) {
     stallLabel = `${shopkeeperEnglish} is thinking`;
-    stallDot = "bg-marigold";
-    stallBusy = true;
-  } else if (sendError || startError) {
-    stallLabel = sendError ? "Reply needs retry" : "Could not open round";
-    stallDot = "bg-chili";
-  } else if (voiceStatus === "requesting" || voiceStatus === "recording" || voiceStatus === "transcribing") {
-    stallLabel =
-      voiceStatus === "recording"
-        ? "Listening to you"
-        : voiceStatus === "transcribing"
-          ? "Writing down your line"
-          : "Opening the mic";
-    stallDot = "bg-chili";
+    stallDot = "bg-[var(--accent-highlight)]";
     stallBusy = true;
   } else if (isFinished) {
     stallLabel = isDeal ? "Deal agreed" : isWalkAway ? "Walked away" : "Round over";
-    stallDot = isDeal ? "bg-leaf" : "bg-ink-soft/50";
+    stallDot = isDeal ? "bg-[#4C9A52]" : "bg-[var(--ink-muted)]";
   } else if (isPlaying) {
-    stallLabel = `${shopkeeperEnglish} is speaking`;
-    stallDot = "bg-leaf";
+    stallLabel = `${shopkeeperEnglish} speaking`;
+    stallDot = "bg-[#4C9A52]";
     stallBusy = true;
   }
 
+  let micLabel = "Hold to speak";
+  if (voiceStatus === "requesting") micLabel = "Allow mic…";
+  else if (voiceStatus === "recording") micLabel = `Listening ${formatTimer(voiceSeconds)}`;
+  else if (voiceStatus === "transcribing") micLabel = "Transcribing…";
+  else if (voiceStatus === "review" || voiceStatus === "error") micLabel = "Hold to retry";
+
+  const bannerError = startError ?? sendError;
+
   return (
-    <div className="page-backdrop min-h-dvh">
-      <a
-        href="#player-line"
-        className="sr-only z-50 rounded-xl bg-forest px-4 py-3 font-bold text-paper focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
+    <div data-scene={viewScene.id} className="cinema-backdrop min-h-dvh text-[var(--ink-primary)]">
+      {/* Corrugated steel shutter — plays on EVERY load/reload */}
+      {showSplash && <SplashLoader muted={muted} onComplete={handleShutterComplete} />}
+
+      {/* 5-step interactive spotlight tour */}
+      <GuidedTour open={tourOpen} onClose={() => setTourOpen(false)} />
+
+      {/* Cinematic optical wipe on scene switch */}
+      {wipeScene && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none fixed inset-0 z-[80] ${
+            wipeScene === "auto-driver" ? "scene-wipe-auto" : "scene-wipe-veg"
+          }`}
+        />
+      )}
+
+      {/* Widescreen 2.39:1 Cinema Letterbox Bars (retract after shutter locks open) */}
+      {(showSplash || letterboxOpen) && (
+        <div className="pointer-events-none fixed inset-0 z-[70]" aria-hidden="true">
+          <div
+            ref={topBarRef}
+            className="absolute inset-x-0 top-0 h-[8dvh] origin-top bg-black will-change-transform"
+          />
+          <div
+            ref={botBarRef}
+            className="absolute inset-x-0 bottom-0 h-[8dvh] origin-bottom bg-black will-change-transform"
+          />
+        </div>
+      )}
+
+      {/* Optional zero-code Kling AI video backdrop slot */}
+      {ENABLE_VIDEO_BACKDROP && (
+        <video
+          aria-hidden="true"
+          autoPlay
+          loop
+          muted
+          playsInline
+          className="pointer-events-none fixed inset-0 z-0 h-full w-full object-cover opacity-25"
+          src={viewScene.id === "auto-driver" ? "/media/auto-loop.mp4" : "/media/tomato-loop.mp4"}
+        />
+      )}
+
+      {/* Ambient cinema lighting, swaying tungsten bulb pool, Devanagari parallax watermark */}
+      <div className="cinema-spotlight" aria-hidden="true" />
+      {!sceneCopy.isAuto && (
+        <div
+          aria-hidden="true"
+          className="tungsten-sway pointer-events-none fixed -top-12 right-[12%] z-[1] h-[55dvh] w-[42vw] rounded-full opacity-25"
+          style={{ background: "radial-gradient(circle, #F2B866 0%, transparent 68%)" }}
+        />
+      )}
+      <div
+        ref={watermarkRef}
+        aria-hidden="true"
+        lang="mr"
+        className="pointer-events-none fixed inset-x-0 top-[24dvh] z-[1] select-none overflow-hidden whitespace-nowrap text-center font-serif text-[22vw] font-bold leading-none text-[var(--ink-primary)] opacity-[0.032] will-change-transform lg:text-[15vw]"
       >
-        Skip to bargaining
-      </a>
-      <div className="mx-auto flex min-h-dvh w-full max-w-6xl flex-col">
-        <header className="flex flex-wrap items-center justify-between gap-x-2 gap-y-3 px-5 pb-2 pt-6 sm:flex-nowrap sm:gap-4 sm:px-8">
-          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-forest pb-1 text-[19px] font-extrabold leading-none text-marigold shadow-[0_10px_20px_-10px_rgba(23,63,43,0.8)] sm:h-11 sm:w-11 sm:text-[21px]">
-              मो
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-baseline gap-1.5 sm:gap-2">
-                <p className="whitespace-nowrap font-display text-[20px] font-semibold leading-none tracking-tight text-forest sm:text-[22px]">
-                  Mol-Bhav
+        {sceneCopy.isAuto ? "डेक्कन" : "ताजे टोमॅटो"}
+      </div>
+      <div className="cinema-vignette" aria-hidden="true" />
+      <div className="film-grain" aria-hidden="true" />
+
+      {/* Full-bleed WebGL2 3D World (loads & compiles smoothly while shutter is closed) */}
+      <div className="pointer-events-none fixed inset-0 z-[2]">
+        <Suspense fallback={null}>
+          <MarketStage3D
+            ref={stageRef}
+            sceneId={viewScene.id}
+            mode={stageMode}
+            priceDropTrigger={priceDropCount}
+            reactionPulse={reactionPulse}
+            ambientActive={ambient.playing}
+            muted={muted}
+            scrollProgressRef={scrollProgressRef}
+            onInteract={() => setHasInteracted(true)}
+          />
+        </Suspense>
+      </div>
+
+      {/* Small ambient Marathi street-call caption (tucked clear of mic dock) */}
+      {(ambient.caption || ambient.blockedScene) && (
+        <div className="fixed left-3 top-[6.6rem] z-30 max-w-[270px] sm:bottom-5 sm:left-auto sm:right-5 sm:top-auto sm:max-w-[300px]">
+          {ambient.caption ? (
+            <div className="dusk-glass flex items-start gap-2 rounded-2xl px-3 py-2 text-xs">
+              <span className="mt-0.5 text-[var(--accent-highlight)]">{ambient.playing ? "🔊" : "📣"}</span>
+              <div className="min-w-0">
+                <p className="text-[9.5px] font-bold uppercase tracking-[0.16em] text-[var(--accent-highlight)]">
+                  Street call
                 </p>
-                <span className="hidden whitespace-nowrap text-[13px] font-semibold text-ink-soft min-[350px]:inline sm:text-sm">
-                  मोल-भाव
-                </span>
+                <p lang="mr" className="mt-0.5 font-semibold leading-snug text-[var(--ink-primary)]">
+                  “{ambient.caption.marathi}”
+                </p>
+                <p className="mt-0.5 text-[10px] italic text-[var(--ink-muted)]">{ambient.caption.english}</p>
               </div>
-              <p className="mt-1 whitespace-nowrap text-[9px] font-bold uppercase tracking-[0.15em] text-ink-soft/80 sm:text-[10px] sm:tracking-[0.2em]">
-                Bargain · Learn · Belong
-              </p>
             </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void ambient.playCall(ambient.blockedScene)}
+              className="dusk-glass rounded-full px-3.5 py-1.5 text-[11px] font-semibold text-[var(--ink-primary)]"
+            >
+              🔊 Hear street call
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Opaque-scrim sticky header + ultra-thin filmstrip chapter rail */}
+      <header
+        className="safe-top fixed inset-x-0 top-0 z-40 px-3 pb-2 transition-colors duration-300 sm:px-6"
+        style={{
+          backgroundColor: scrolled ? "var(--header-scrim)" : "transparent",
+          borderBottom: scrolled ? "1px solid var(--hairline)" : "1px solid transparent",
+        }}
+      >
+        {/* Ultra-thin scroll progress rail */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-x-0 top-0 z-50 h-[2.5px] origin-left"
+          style={{
+            backgroundColor: "var(--accent-highlight)",
+            transform: `scaleX(${scrollPct})`,
+          }}
+        />
+        <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-2 sm:flex-nowrap">
+          <div className="flex min-w-0 items-center gap-2">
+            <MolBhavLogo sceneId={viewScene.id} />
+            <span className="hidden items-center gap-1 rounded-full border border-[var(--hairline-soft)] bg-black/30 px-2.5 py-0.5 text-[10.5px] font-semibold text-[var(--ink-muted)] lg:inline-flex">
+              <span lang="hi">हिंदी</span> → <span lang="mr">मराठी</span>
+            </span>
           </div>
 
-          <div className="flex w-full min-w-0 items-center justify-between gap-2 sm:w-auto sm:shrink-0 sm:justify-end">
-            <span className="hidden items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-card/70 px-3.5 py-1.5 text-xs font-bold text-ink-soft sm:inline-flex">
-              हिंदी <span className="text-ink-soft/50">→</span> मराठी
-            </span>
+          <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto sm:shrink-0 sm:gap-2">
+            {/* Desktop cinema chapter ticks */}
+            <nav aria-label="Chapters" className="mr-1 hidden items-center gap-2.5 text-[9.5px] font-bold uppercase tracking-[0.16em] text-[var(--ink-muted)] xl:flex">
+              <button type="button" onClick={() => setShowSplash(true)} className="hover:text-[var(--accent-highlight)]">
+                01 Shutter
+              </button>
+              <button
+                type="button"
+                onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+                className={scrollPct < 0.25 ? "text-[var(--accent-highlight)]" : "hover:text-[var(--ink-primary)]"}
+              >
+                02 Market
+              </button>
+              <button
+                type="button"
+                onClick={handleScrollToTheatre}
+                className={scrollPct >= 0.25 && scrollPct < 0.85 ? "text-[var(--accent-highlight)]" : "hover:text-[var(--ink-primary)]"}
+              >
+                03 Bargain
+              </button>
+              <button
+                type="button"
+                onClick={() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" })}
+                className={scrollPct >= 0.85 ? "text-[var(--accent-highlight)]" : "hover:text-[var(--ink-primary)]"}
+              >
+                04 Bill
+              </button>
+            </nav>
+
+            {/* Compact controls visible on BOTH mobile & desktop */}
+            <button
+              type="button"
+              onClick={() => setTourOpen(true)}
+              className="shrink-0 rounded-full border border-[var(--hairline-soft)] bg-black/30 px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ink-muted)] hover:border-[var(--accent-highlight)] hover:text-[var(--ink-primary)]"
+            >
+              ? Tour
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleMute}
+              aria-label={muted ? "Unmute sound" : "Mute sound"}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--hairline-soft)] bg-black/30 text-xs text-[var(--ink-primary)] hover:border-[var(--accent-highlight)]"
+            >
+              {muted ? "🔇" : "🔊"}
+            </button>
+
+            {/* Scene picker (outside <section>) with elastic comet motion graphic */}
             <div
               role="group"
               aria-label="Choose a scene"
-              className="grid w-full min-w-0 grid-cols-2 gap-1 rounded-2xl border border-line bg-card/80 p-1 sm:flex sm:w-auto sm:shrink-0 sm:items-center"
+              className="relative grid min-w-0 flex-1 grid-cols-2 overflow-hidden rounded-full border border-[var(--hairline)] bg-black/50 p-0.5 shadow-[inset_0_2px_8px_rgba(0,0,0,0.65)] sm:flex sm:flex-none sm:items-center"
             >
-              {SCENE_CHOICES.map((choice) => {
+              <span
+                ref={pickerPillRef}
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-0.5 top-0.5 left-0 overflow-hidden rounded-full shadow-[0_0_20px_var(--spotlight-main),inset_0_1px_0_rgba(255,255,255,0.45)]"
+                style={{ backgroundColor: "var(--accent-primary)", width: "48%" }}
+              >
+                <span
+                  ref={pickerCometRef}
+                  className="pointer-events-none absolute inset-y-0 left-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/60 to-transparent opacity-0"
+                />
+              </span>
+              {SCENE_CHOICES.map((choice, idx) => {
                 const active = selectedSceneId === choice.id;
+                const isChoiceAuto = choice.id === "auto-driver";
                 return (
                   <button
                     key={choice.id}
+                    ref={(el) => {
+                      pickerBtnRefs.current[idx] = el;
+                    }}
                     type="button"
                     onClick={() => handleSceneSelect(choice.id)}
                     disabled={starting || sending || voiceBusy}
                     aria-pressed={active}
                     title={`${choice.menuLabel} · ${choice.shortMarathi}`}
-                    className={`flex min-h-10 min-w-0 items-center justify-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-8 sm:text-xs ${
-                      active
-                        ? "bg-forest text-paper shadow-[0_8px_16px_-10px_rgba(23,63,43,0.9)]"
-                        : "text-ink-soft hover:bg-paper hover:text-forest"
+                    className={`relative z-10 flex min-h-10 min-w-0 items-center justify-center gap-1.5 rounded-full px-2.5 text-[11px] font-bold transition-colors disabled:opacity-60 sm:min-h-8 sm:px-3.5 sm:text-xs ${
+                      active ? "text-[var(--accent-ink-on)]" : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                     }`}
                   >
-                    <span
-                      className={`shrink-0 text-[10px] tabular-nums ${active ? "text-marigold" : "text-ink-soft/60"}`}
+                    {/* Animated mini SVG scene emblem inside the slider */}
+                    <svg
+                      viewBox="0 0 20 20"
+                      fill="none"
                       aria-hidden="true"
+                      className={`h-3.5 w-3.5 shrink-0 transition-transform duration-300 ${
+                        active ? "scale-110 rotate-0" : "scale-95 opacity-70"
+                      }`}
                     >
-                      0{choice.number}
-                    </span>
-                    <span className="min-w-0 truncate">{choice.menuLabel}</span>
+                      {isChoiceAuto ? (
+                        <>
+                          <path
+                            d="M4 13V9.5C4 7.5 5.4 6 7.5 6H12.5C14.8 6 16.5 7.7 16.5 10V13H4Z"
+                            fill="currentColor"
+                            fillOpacity="0.24"
+                            stroke="currentColor"
+                            strokeWidth="1.6"
+                            strokeLinejoin="round"
+                          />
+                          <circle cx="6.5" cy="14" r="1.6" fill="currentColor" />
+                          <circle cx="14" cy="14" r="1.6" fill="currentColor" />
+                          <circle cx="15.8" cy="10.2" r="1" fill="currentColor" />
+                        </>
+                      ) : (
+                        <>
+                          <ellipse
+                            cx="10"
+                            cy="11.2"
+                            rx="5.6"
+                            ry="4.6"
+                            fill="currentColor"
+                            fillOpacity="0.24"
+                            stroke="currentColor"
+                            strokeWidth="1.6"
+                          />
+                          <path
+                            d="M10 6.5C10 5 11 4 12.2 3.8M7.5 6.8L10 7.6L12.5 6.8"
+                            stroke="currentColor"
+                            strokeWidth="1.5"
+                            strokeLinecap="round"
+                          />
+                        </>
+                      )}
+                    </svg>
+                    <span className="truncate">{choice.menuLabel}</span>
                   </button>
                 );
               })}
             </div>
           </div>
-        </header>
+        </div>
+      </header>
 
-        <main
-          id="game"
-          className="grid flex-1 gap-5 px-5 pb-5 pt-4 sm:px-8 lg:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] lg:gap-6 lg:pt-6"
+      <main id="game" className="relative z-10 mx-auto w-full max-w-[1320px] px-3.5 sm:px-6 lg:px-8">
+        {/* ─── Hero Section (Dedicated Phone / Tablet Portrait / Desktop) ──── */}
+        <div
+          ref={heroRef}
+          onClick={() => stageRef.current?.triggerBounce()}
+          className={`flex min-h-[92dvh] cursor-pointer flex-col justify-end pb-8 pt-[42dvh] transition-opacity duration-500 sm:min-h-[90dvh] sm:pb-12 sm:pt-[44dvh] lg:min-h-[88dvh] lg:max-w-[50%] lg:justify-center lg:pt-24 ${
+            showSplash ? "opacity-0" : "opacity-100"
+          }`}
         >
-          <section
-            aria-label="About Mol-Bhav"
-            className="flex flex-col gap-4 rounded-[26px] border border-forest/10 bg-forest px-5 py-5 text-paper shadow-[0_20px_44px_-30px_rgba(23,63,43,0.7)] sm:flex-row sm:items-end sm:justify-between sm:px-7 sm:py-6 lg:col-span-2"
-          >
-            <div className="max-w-2xl">
-              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-marigold">
-                Hindi → Marathi · market practice
-              </p>
-              <h1 className="mt-1.5 font-display text-[28px] font-semibold leading-tight tracking-tight text-balance sm:text-[34px]">
-                Make a deal. Learn Marathi.
-              </h1>
-              <p className="mt-2 max-w-[58ch] text-sm leading-relaxed text-paper/80 sm:text-[15px]">
-                Pick a scene, say or type your line, then see how your bargaining went.
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-3 sm:flex-col sm:items-end sm:gap-2">
-              <a
-                href="#player-line"
-                className="inline-flex min-h-11 items-center justify-center rounded-xl bg-marigold px-4 py-2 text-sm font-bold text-forest transition hover:-translate-y-0.5 hover:bg-[#f5c45e] active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-marigold"
-              >
-                Start bargaining
-              </a>
-              <span className="text-xs font-semibold text-paper/70">A short practice round</span>
-            </div>
-          </section>
+          <p className="text-[10.5px] font-bold uppercase tracking-[0.26em] text-[var(--accent-highlight)] sm:text-[11px]">
+            {sceneCopy.isAuto ? "Auto Ride · Pune Stand · ₹120" : "Tomato Stall · Bhaji Mandi · ₹40/kg"}
+          </p>
 
-          {/* ——— Left: the market conversation stage ——— */}
-          <section
-            aria-label={`Bargain with ${shopkeeperEnglish}`}
-            className="flex scroll-mt-4 animate-fade-up flex-col overflow-hidden rounded-[28px] border border-line/80 bg-card shadow-[0_24px_60px_-32px_rgba(23,63,43,0.35)]"
+          <h1 className="mt-2.5 font-serif text-[40px] font-semibold leading-[0.98] tracking-[-0.025em] text-[var(--ink-primary)] sm:text-[58px] lg:text-[70px]">
+            Bargain aloud.
+            <span className="hero-accent-text block italic">Learn real Marathi.</span>
+          </h1>
+
+          <p className="mt-3.5 max-w-[44ch] text-[13.5px] leading-relaxed text-[var(--ink-muted)] sm:text-[15.5px]">
+            Practise real Pune market and auto-rickshaw haggling aloud. Speak Marathi or mixed Hindi, lower the price
+            within 8 turns, and score out of 100.
+          </p>
+
+          <p className="mt-3 border-l-2 border-[var(--accent-primary)] pl-3 text-xs leading-relaxed text-[var(--ink-muted)]">
+            <strong className="font-semibold text-[var(--ink-primary)]">
+              {sceneCopy.isAuto
+                ? "Santosh Bhau · Shivaji Nagar → Deccan Auto · ₹120"
+                : "Ramu Kaka · Fresh Heirloom Tomatoes · ₹40/kg"}
+            </strong>
+            <br />
+            {sceneCopy.isAuto
+              ? "Talk like a daily commuter, stay respectful, and lock a fair fare."
+              : "Polite Marathi and a fair reason lower the rate."}
+          </p>
+
+          <div className="mt-5 flex flex-wrap items-center gap-3" onClick={(e) => e.stopPropagation()}>
+            <a
+              href="#bargain-theatre"
+              onClick={handleScrollToTheatre}
+              className="tactile-cta inline-flex min-h-12 items-center justify-center rounded-full px-7 text-sm font-bold text-[var(--accent-ink-on)] transition-transform hover:-translate-y-0.5"
+              style={{ backgroundColor: "var(--accent-primary)" }}
+            >
+              Start bargaining
+            </a>
+            <button
+              type="button"
+              onClick={() => setTourOpen(true)}
+              className="rounded-full border border-[var(--hairline)] bg-black/25 px-4 py-2.5 text-xs font-semibold text-[var(--ink-primary)] hover:border-[var(--accent-highlight)]"
+            >
+              Take a 20s tour
+            </button>
+          </div>
+
+          <p
+            className={`mt-5 text-[11px] font-medium tracking-[0.1em] text-[var(--ink-muted)]/80 transition-opacity duration-500 ${
+              hasInteracted ? "opacity-0" : "opacity-100"
+            }`}
           >
-            <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-line/70 bg-paper/60 px-5 py-5 sm:px-7">
+            Move or drag · Tap anywhere to {sceneCopy.isAuto ? "honk & flash" : "bounce"}
+          </p>
+        </div>
+
+        {/* ─── Conversation Theatre (Thumb-first on mobile, cinematic on desktop) ─ */}
+        <div ref={theatreRef} id="bargain-theatre" className="scroll-mt-24 pb-16 pt-2 lg:max-w-[64%]">
+          <section aria-label={`Bargain with ${shopkeeperEnglish}`} className="dusk-glass overflow-hidden rounded-[26px]">
+            {/* Header row — first child div holds status chip span.rounded-full */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--hairline)] px-4 py-3.5 sm:px-7 sm:py-4">
               <div className="min-w-0">
-                <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-ink-soft/85">{sceneLabel}</p>
-                <h2 className="mt-1 font-display text-[27px] font-semibold leading-tight tracking-tight text-forest sm:text-[32px]">
-                  {sceneTitle}
-                </h2>
-              </div>
-              <span className="mt-1 inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-card px-3 py-1.5 text-xs font-bold text-ink-soft">
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${stallDot} ${stallBusy ? "animate-pulse" : ""}`}
-                  aria-hidden="true"
-                />
-                {stallLabel}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-4 px-5 pt-5 sm:px-7 sm:pt-6">
-              <div className="relative h-16 w-16 shrink-0">
-                {isPlaying && (
-                  <span
-                    className="absolute -inset-1 animate-halo rounded-[22px] border-2 border-marigold"
-                    aria-hidden="true"
-                  />
-                )}
-                <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl border-2 border-forest/10 bg-marigold pb-1.5 text-forest shadow-[inset_0_-3px_0_rgba(23,63,43,0.14)]">
-                  <span
-                    className={`${sceneCopy.isAuto ? "text-[18px]" : "text-[21px]"} font-extrabold leading-none`}
-                  >
-                    {avatar}
+                <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[var(--accent-highlight)]">
+                  {sceneLabel} · {sceneCopy.ledgerTitle}
+                </p>
+                <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
+                  <h2 className="font-serif text-[22px] font-semibold italic leading-tight text-[var(--ink-primary)] sm:text-[27px]">
+                    {shopkeeperEnglish}
+                  </h2>
+                  <span lang="mr" className="text-sm font-medium text-[var(--ink-muted)]">
+                    · {shopkeeper}
+                  </span>
+                  <span className="rounded-full border border-[var(--hairline-soft)] bg-black/30 px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-highlight)]">
+                    {moodLabel}
                   </span>
                 </div>
               </div>
 
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-baseline gap-x-2">
-                  <h2 className="font-display text-xl font-semibold leading-tight text-forest">{shopkeeperEnglish}</h2>
-                  <span className="text-base font-semibold text-ink-soft">· {shopkeeper}</span>
-                </div>
-                <p className="mt-0.5 text-sm font-medium text-ink-soft">{role} · {stallName}</p>
-                  <p className="mt-1.5 text-xs font-bold tabular-nums text-forest" aria-live="polite">
-                    {isDeal ? "Agreed price" : isFinished ? "Final ask" : "Current ask"} · ₹
-                    {isDeal && Number.isFinite(dealPrice) ? dealPrice : askPrice} / {item.unitEnglish}
-                  </p>
-              </div>
-
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-black/35 px-3 py-1 text-[11px] font-semibold text-[var(--ink-primary)]">
+                <span className={`h-1.5 w-1.5 rounded-full ${stallDot} ${stallBusy ? "animate-pulse" : ""}`} />
+                {stallLabel}
+              </span>
             </div>
 
-            {/* ——— The conversation thread ——— */}
-            <div className="relative mx-4 mb-5 mt-5 flex min-h-[280px] flex-1 flex-col overflow-hidden rounded-3xl border border-line/70 bg-[#fbf5ea] sm:mx-6">
-              <div
-                className="pointer-events-none absolute inset-0 opacity-60"
-                style={{
-                  backgroundImage: "radial-gradient(rgba(23, 63, 43, 0.09) 1px, transparent 1px)",
-                  backgroundSize: "18px 18px",
-                }}
-                aria-hidden="true"
-              />
+            {/* Compact Price Meter + Utility Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--hairline-soft)] bg-black/25 px-4 py-2.5 sm:px-7 sm:py-3">
+              <div className="relative flex items-center gap-2.5" data-tour="price-meter">
+                {lastDelta !== null && (
+                  <span className="animate-delta-float pointer-events-none absolute -top-4 left-3 text-xs font-extrabold text-[#4C9A52]">
+                    −₹{lastDelta}
+                  </span>
+                )}
+                <div
+                  className={`flex items-center gap-2 border px-3 py-1.5 ${
+                    sceneCopy.isAuto ? "rounded-lg pl-3" : "brass-tag-notch pl-4"
+                  }`}
+                  style={{ backgroundColor: "var(--meter-bg)", borderColor: "var(--meter-border)" }}
+                >
+                  {sceneCopy.isAuto && (
+                    <span className="flex items-center gap-1 text-[9px] font-bold uppercase tracking-[0.12em] text-[#E03126]">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#E03126]" />
+                      HIRED
+                    </span>
+                  )}
+                  <span
+                    key={`${viewScene.id}-${askPrice}-${pricePulseKey}`}
+                    className="animate-drum-roll font-serif text-[21px] font-semibold leading-none tabular-nums"
+                    style={{ color: "var(--price-ink)" }}
+                  >
+                    ₹{isDeal && Number.isFinite(dealPrice) ? dealPrice : askPrice}
+                  </span>
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--ink-muted)]">
+                    / {sceneCopy.unit}
+                  </span>
+                </div>
+                <TurnArcMini turnNumber={turnNumber} maxTurns={maxTurns} />
+              </div>
 
-              <div
-                ref={threadRef}
-                role="log"
-                aria-live="polite"
-                aria-relevant="additions text"
-                aria-label={`Conversation with ${shopkeeperEnglish}`}
-                className="thread-scroll relative max-h-[min(58vh,560px)] min-h-[280px] flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6"
-              >
-                {!conversation ? (
-                  <div className="flex min-h-[220px] flex-col items-center justify-center px-2 text-center">
-                    {starting ? (
-                      <>
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVoiceMenuOpen((v) => !v);
+                      setInfoOpen(false);
+                    }}
+                    className="rounded-full border border-[var(--hairline-soft)] bg-black/30 px-2.5 py-1 text-[11px] font-semibold text-[var(--ink-muted)] hover:border-[var(--accent-highlight)] hover:text-[var(--ink-primary)]"
+                  >
+                    Voice: <span className="text-[var(--ink-primary)]">{currentVoice.name}</span> ▾
+                  </button>
+                  {voiceMenuOpen && (
+                    <div className="dusk-glass pill-blur absolute right-0 top-full z-30 mt-2 w-48 rounded-2xl p-1.5">
+                      {VOICES.map((v) => (
+                        <button
+                          key={v.id}
+                          type="button"
+                          title={v.id}
+                          onClick={() => {
+                            setVoiceMenuOpen(false);
+                            if (v.id !== speakerRef.current) {
+                              speakerRef.current = v.id;
+                              setSpeaker(v.id);
+                              cleanupVoice();
+                            }
+                          }}
+                          className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs ${
+                            v.id === speaker
+                              ? "bg-[var(--accent-soft)] font-bold text-[var(--accent-highlight)]"
+                              : "text-[var(--ink-primary)] hover:bg-white/5"
+                          }`}
+                        >
+                          <span>
+                            {v.name} <span className="opacity-65">· {v.label}</span>
+                          </span>
+                          {v.id === speaker && <CheckIcon className="h-3 w-3" />}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInfoOpen((v) => !v);
+                      setVoiceMenuOpen(false);
+                    }}
+                    className="rounded-full border border-[var(--hairline-soft)] bg-black/30 px-2.5 py-1 text-[11px] font-semibold text-[var(--ink-muted)] hover:border-[var(--accent-highlight)] hover:text-[var(--ink-primary)]"
+                  >
+                    ? Code sets the price
+                  </button>
+                  {infoOpen && (
+                    <div className="dusk-glass pill-blur absolute right-0 top-full z-30 mt-2 w-60 rounded-2xl p-3.5 text-xs leading-relaxed text-[var(--ink-muted)]">
+                      <p className="font-semibold text-[var(--ink-primary)]">How pricing & scoring work</p>
+                      <p className="mt-1">
+                        Every rupee drop is calculated by fixed server rules. Score: 60% price · 20% politeness · 20%
+                        Marathi turns.
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => startNewRound()}
+                  disabled={starting || sending || !conversation}
+                  className="rounded-full border border-[var(--hairline-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ink-muted)] hover:border-[var(--accent-highlight)] hover:text-[var(--ink-primary)] disabled:opacity-45"
+                >
+                  New round
+                </button>
+              </div>
+            </div>
+
+            <div className="border-b border-[var(--hairline-soft)] px-4 py-2 text-[11px] text-[var(--ink-muted)] sm:px-7">
+              {guideLine}
+            </div>
+
+            {/* Open conversation thread (data-lenis-prevent keeps internal scrolling crisp) */}
+            <div
+              ref={threadRef}
+              data-lenis-prevent
+              role="log"
+              aria-live="polite"
+              aria-relevant="additions text"
+              aria-label={`Conversation with ${shopkeeperEnglish}`}
+              className="thread-scroll max-h-[min(52vh,490px)] min-h-[240px] overflow-y-auto px-4 py-5 sm:px-7"
+            >
+              {!conversation ? (
+                <div className="flex min-h-[200px] flex-col items-center justify-center text-center">
+                  {starting ? (
+                    <span className="h-7 w-7 animate-spin rounded-full border-2 border-[var(--hairline)] border-t-[var(--accent-highlight)]" />
+                  ) : startError ? (
+                    <div role="alert">
+                      <p className="text-sm font-bold text-[#FAF2EC]">{startError.message}</p>
+                      <p className="mt-1 text-xs text-[var(--ink-muted)]">{startError.hint}</p>
+                      <button
+                        type="button"
+                        onClick={() => startNewRound()}
+                        className="mt-3 rounded-full px-4 py-1.5 text-xs font-bold text-[var(--accent-ink-on)]"
+                        style={{ backgroundColor: "var(--accent-primary)" }}
+                      >
+                        Try again
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="space-y-5">
+                  {messages.map((message) => {
+                    if (message.role === "player") {
+                      return (
+                        <div key={message.id} className="flex animate-pop flex-col items-end">
+                          <span className="mb-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--ink-muted)]">
+                            You
+                          </span>
+                          <div
+                            className="max-w-[90%] rounded-2xl rounded-br-sm border px-4 py-2.5 text-[15px] leading-relaxed text-[var(--ink-primary)] sm:max-w-[78%] sm:text-[16px]"
+                            style={{
+                              backgroundColor: "var(--player-bubble-bg)",
+                              borderColor: "var(--player-bubble-border)",
+                            }}
+                          >
+                            {message.text}
+                          </div>
+                        </div>
+                      );
+                    }
+                    const clip = clips[message.id] ?? { status: "idle" };
+                    const active = activeClipId === message.id;
+                    return (
+                      <div key={message.id} className="animate-pop border-l-2 border-[var(--accent-primary)] pl-3.5 sm:pl-5">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--accent-highlight)]">
+                            {shopkeeper} · {shopkeeperEnglish}
+                          </span>
+                          <span className="text-[10px] text-[var(--ink-muted)]/70">{avatar}</span>
+                        </div>
+                        <p lang="mr" className="mt-1.5 text-[19px] font-semibold leading-[1.55] text-[var(--ink-primary)] sm:text-[22px]">
+                          {message.marathi}
+                        </p>
+                        <p lang="hi" className="mt-1 text-[13.5px] leading-relaxed text-[var(--ink-muted)] sm:text-[14.5px]">
+                          {message.hindi}
+                        </p>
+                        <div className="max-w-md">
+                          <VoiceNote
+                            clip={clip}
+                            isActive={active}
+                            isPlaying={active && isPlaying}
+                            currentTime={active ? currentTime : 0}
+                            duration={active ? duration : 0}
+                            onToggle={() => playClip(message, { autoplay: true })}
+                            onSeek={(t) => {
+                              if (audioRef.current) {
+                                audioRef.current.currentTime = t;
+                                setCurrentTime(t);
+                              }
+                            }}
+                            speakerName={shopkeeperEnglish}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {pendingText && (
+                    <div className="flex flex-col items-end opacity-75">
+                      <span className="mb-1 text-[10px] uppercase tracking-[0.16em] text-[var(--ink-muted)]">
+                        Sending…
+                      </span>
+                      <div
+                        className="max-w-[85%] rounded-2xl rounded-br-sm border px-4 py-2.5 text-[15px]"
+                        style={{ backgroundColor: "var(--player-bubble-bg)", borderColor: "var(--player-bubble-border)" }}
+                      >
+                        {pendingText}
+                      </div>
+                    </div>
+                  )}
+
+                  {sending && (
+                    <div className="flex items-center gap-2 border-l-2 border-[var(--hairline)] pl-4" role="status">
+                      {[0, 1, 2].map((d) => (
                         <span
-                          className="h-8 w-8 animate-spin rounded-full border-[3px] border-forest/20 border-t-forest"
-                          aria-hidden="true"
+                          key={d}
+                          className="h-1.5 w-1.5 animate-dot rounded-full bg-[var(--accent-highlight)]"
+                          style={{ animationDelay: `${d * 160}ms` }}
                         />
-                        <p className="mt-4 font-display text-lg font-semibold text-forest">
-                          Opening {shopkeeperEnglish}’s {sceneSpot}…
-                        </p>
-                        <p className="mt-1 text-sm text-ink-soft">
-                          Waking the {sceneCopy.agentWord} and setting today’s ₹{askPrice} {sceneCopy.askWord}.
-                        </p>
-                      </>
-                    ) : startError ? (
+                      ))}
+                      <span className="text-xs italic text-[var(--ink-muted)]">{shopkeeperEnglish} is thinking…</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Bottom Voice Dock / Round Complete (kept as section > div:last-child) */}
+            {conversation &&
+              (isFinished ? (
+                <div className="safe-bottom border-t border-[var(--hairline)] bg-black/30 px-4 py-5 sm:px-7">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="font-serif text-[22px] font-semibold italic text-[var(--ink-primary)]">
+                        {isDeal
+                          ? `Deal agreed at ₹${dealPrice}/${sceneCopy.unit}`
+                          : isWalkAway
+                            ? "You walked away"
+                            : "Round complete"}
+                      </p>
+                      <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
+                        {isDeal
+                          ? savedAmount > 0
+                            ? `Saved ₹${savedAmount} below ₹${startAsk} in ${turnNumber} turns.`
+                            : `Agreed at opening ₹${startAsk} in ${turnNumber} turns.`
+                          : `${shopkeeperEnglish}’s last ${sceneCopy.askWord} was ₹${askPrice}/${sceneCopy.unit}.`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => startNewRound()}
+                      className="tactile-cta inline-flex h-10 items-center gap-1.5 rounded-full px-5 text-xs font-bold text-[var(--accent-ink-on)]"
+                      style={{ backgroundColor: "var(--accent-primary)" }}
+                    >
+                      <RetryIcon className="h-3.5 w-3.5" />
+                      New round
+                    </button>
+                  </div>
+                  <Scorecard
+                    scorecard={conversation.scorecard}
+                    scene={viewScene}
+                    endReason={endReason}
+                    muted={muted}
+                    onReplay={() => startNewRound()}
+                    starting={starting}
+                  />
+                </div>
+              ) : (
+                <div className="safe-bottom border-t border-[var(--hairline)] bg-[var(--surface-deep)] px-3.5 pt-3.5 sm:px-7 sm:py-4">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      submitLine(text);
+                    }}
+                  >
+                    {bannerError && (
                       <div
                         role="alert"
-                        className="max-w-sm animate-pop rounded-2xl border border-chili/25 bg-white/85 px-5 py-5"
+                        className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-[#E03126]/55 bg-[#E03126]/[0.14] px-3.5 py-2.5 text-xs"
                       >
-                        <span
-                          className="mx-auto flex h-9 w-9 items-center justify-center rounded-full bg-chili text-base font-extrabold text-white"
-                          aria-hidden="true"
-                        >
-                          !
-                        </span>
-                        <p className="mt-3 text-base font-bold text-chili-deep">{startError.message}</p>
-                        {startError.hint && (
-                          <p className="mt-1.5 text-sm leading-relaxed text-ink-soft">{startError.hint}</p>
-                        )}
+                        <p className="font-bold text-[#FAF2EC]">{bannerError.message}</p>
                         <button
                           type="button"
-                          onClick={startNewRound}
-                          disabled={starting}
-                          className="mt-4 inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-forest px-4 text-sm font-bold text-paper transition hover:bg-forest-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest disabled:opacity-50"
+                          onClick={() => (startError ? startNewRound() : submitLine(text))}
+                          className="rounded-full bg-[var(--ink-primary)] px-3 py-1 font-bold text-[#180707]"
                         >
-                          <RetryIcon />
                           Try again
                         </button>
                       </div>
-                    ) : null}
-                  </div>
-                ) : (
-                  <>
-                    <div className="mb-4 flex items-center gap-3 text-[10px] font-bold uppercase tracking-[0.16em] text-ink-soft/65">
-                      <span className="h-px flex-1 bg-line/80" aria-hidden="true" />
-                      <span>आज · {sceneCopy.todayAt}</span>
-                      <span className="h-px flex-1 bg-line/80" aria-hidden="true" />
-                    </div>
+                    )}
 
-                    <div className="space-y-4">
-                      {messages.map((message) => {
-                        if (message.role === "player") {
-                          return (
-                            <div key={message.id} className="flex animate-pop flex-col items-end gap-1">
-                              <span className="px-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-ink-soft/70">
-                                You · तुम्ही
-                              </span>
-                              <div className="max-w-[92%] rounded-3xl rounded-tr-md bg-forest px-4 py-3 text-paper shadow-[0_16px_36px_-22px_rgba(23,63,43,0.9)] sm:max-w-[82%] sm:px-5">
-                                <p className="whitespace-pre-wrap break-words text-[16px] font-semibold leading-relaxed sm:text-[17px]">
-                                  {message.text}
-                                </p>
-                              </div>
-                            </div>
-                          );
-                        }
-
-                        const clip = clips[message.id] ?? { status: "idle" };
-                        const clipIsActive = activeClipId === message.id;
-
-                        return (
-                          <div key={message.id} className="flex animate-pop flex-col items-start gap-1">
-                            <span className="px-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-ink-soft/70">
-                              {shopkeeper} · {shopkeeperEnglish}
-                            </span>
-                            <div
-                              className={`max-w-[95%] rounded-3xl rounded-tl-md border bg-white px-4 py-3.5 shadow-[0_14px_34px_-24px_rgba(23,63,43,0.45)] transition-colors duration-300 sm:max-w-[88%] sm:px-5 sm:py-4 ${
-                                clipIsActive && isPlaying ? "border-marigold" : "border-line/80"
-                              }`}
-                            >
-                              <p
-                                lang="mr"
-                                className="break-words text-[21px] font-semibold leading-[1.5] text-ink sm:text-[23px]"
-                              >
-                                {message.marathi}
-                              </p>
-
-                              <p
-                                lang="hi"
-                                className="mt-3 border-t border-dashed border-line pt-2.5 text-[14px] leading-relaxed text-ink-soft sm:text-[15px]"
-                              >
-                                <span className="mr-2 inline-block rounded-md bg-paper px-1.5 py-0.5 align-middle text-[10px] font-bold uppercase tracking-[0.14em] text-ink-soft">
-                                  हिंदी
-                                </span>
-                                {message.hindi}
-                              </p>
-
-                              <VoiceNote
-                                clip={clip}
-                                isActive={clipIsActive}
-                                isPlaying={clipIsActive && isPlaying}
-                                currentTime={clipIsActive ? currentTime : 0}
-                                duration={clipIsActive ? duration : 0}
-                                onToggle={() => playClip(message, { autoplay: true })}
-                                onSeek={handleSeek}
-                                speakerName={shopkeeperEnglish}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-
-                      {pendingText && (
-                        <div className="flex animate-pop flex-col items-end gap-1">
-                          <span className="px-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-ink-soft/70">
-                            You · भेज रहे हैं…
+                    {hint ? (
+                      <section
+                        aria-label="Bargaining hint"
+                        className="mb-3 animate-card-flip rounded-2xl border border-[var(--accent-border)] bg-[var(--surface-elevated)] px-4 py-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--accent-highlight)]">
+                            <LightbulbIcon className="h-3.5 w-3.5" />
+                            Hint {hint.position + 1} of {hint.total} · {hint.label}
                           </span>
-                          <div className="max-w-[92%] rounded-3xl rounded-tr-md bg-forest/90 px-4 py-3 text-paper shadow-[0_16px_36px_-22px_rgba(23,63,43,0.9)] sm:max-w-[82%] sm:px-5">
-                            <p className="whitespace-pre-wrap break-words text-[16px] font-semibold leading-relaxed sm:text-[17px]">
-                              {pendingText}
-                            </p>
-                          </div>
-                        </div>
-                      )}
-
-                      {sending && (
-                        <div className="flex animate-pop flex-col items-start gap-1" role="status">
-                          <span className="px-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-ink-soft/70">
-                            {shopkeeper} · {shopkeeperEnglish}
-                          </span>
-                          <div className="flex items-center gap-3 rounded-3xl rounded-tl-md border border-line/80 bg-white px-4 py-3.5 shadow-[0_14px_34px_-24px_rgba(23,63,43,0.45)]">
-                            <span className="flex items-center gap-1" aria-hidden="true">
-                              {[0, 1, 2].map((dot) => (
-                                <span
-                                  key={dot}
-                                  className="h-1.5 w-1.5 animate-dot rounded-full bg-leaf"
-                                  style={{ animationDelay: `${dot * 160}ms` }}
-                                />
-                              ))}
-                            </span>
-                            <span className="text-sm font-semibold leading-snug text-ink-soft">
-                              {shopkeeper} विचार करत आहेत…
-                              <span className="block text-xs font-medium text-ink-soft/75">
-                                {shopkeeperEnglish} is thinking
-                              </span>
-                            </span>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* ——— Composer (or the round-over card once a deal / walk-away / 8th turn ends the round) ——— */}
-            {conversation &&
-              (isFinished ? (
-                <div className="border-t border-line/70 bg-paper/45 px-4 py-4 sm:px-6 sm:py-5">
-                  <div className="rounded-2xl border border-forest/15 bg-white px-4 py-4">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex items-start gap-3">
-                        <span
-                          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
-                            isWalkAway ? "bg-marigold text-forest" : "bg-forest text-paper"
-                          }`}
-                          aria-hidden="true"
-                        >
-                          {isWalkAway ? <CloseIcon className="h-4 w-4" /> : <CheckIcon className="h-4 w-4" />}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="font-display text-lg font-semibold leading-tight text-forest">
-                            {isDeal
-                              ? `Deal agreed at ₹${dealPrice}/${sceneCopy.unit}`
-                              : isWalkAway
-                                ? "You walked away"
-                                : "Round complete"}
-                          </p>
-                          <p className="mt-1 text-[13px] leading-relaxed text-ink-soft">
-                            {isDeal
-                              ? savedAmount > 0
-                                ? `${shopkeeperEnglish} agreed at ₹${dealPrice} per ${sceneCopy.unit} on turn ${turnNumber} — ₹${savedAmount} below his ₹${startAsk} opening ${sceneCopy.askWord}. Start a fresh round to bargain again.`
-                                : `${shopkeeperEnglish} agreed at ₹${dealPrice} per ${sceneCopy.unit} on turn ${turnNumber} — the opening ${sceneCopy.askWord}. Start a fresh round and try offering lower.`
-                              : isWalkAway
-                                ? `You ended the round on turn ${turnNumber} with no deal. ${shopkeeperEnglish}’s last ${sceneCopy.askWord} was ₹${askPrice} per ${sceneCopy.unit}. Start a fresh round to try again.`
-                                : `All ${maxTurns} turns are done with no deal, so ${shopkeeperEnglish} has said his goodbye. Start a fresh round to bargain again.`}
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={startNewRound}
-                        disabled={starting}
-                        className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-2xl bg-forest px-5 text-sm font-bold text-paper shadow-[0_16px_32px_-18px_rgba(23,63,43,0.95)] transition hover:-translate-y-0.5 hover:bg-forest-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0"
-                      >
-                        {starting ? (
-                          <span
-                            className="h-4 w-4 animate-spin rounded-full border-2 border-paper/35 border-t-paper"
-                            aria-hidden="true"
-                          />
-                        ) : (
-                          <RetryIcon className="h-4 w-4" />
-                        )}
-                        {starting ? "Opening…" : "New round"}
-                      </button>
-                    </div>
-                    <Scorecard
-                      scorecard={conversation.scorecard}
-                      scene={viewScene}
-                      onReplay={startNewRound}
-                      starting={starting}
-                    />
-                  </div>
-                </div>
-              ) : (
-                <form onSubmit={handleSubmit} className="border-t border-line/70 bg-card px-4 py-4 sm:px-6 sm:py-5">
-                  {bannerError && (
-                    <div
-                      role="alert"
-                      className="mb-3.5 flex animate-pop items-start gap-3 rounded-2xl border border-chili/25 bg-chili/5 px-3.5 py-3 sm:px-4"
-                    >
-                      <span
-                        className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-chili text-[11px] font-extrabold text-white"
-                        aria-hidden="true"
-                      >
-                        !
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-bold leading-snug text-chili-deep">{bannerError.message}</p>
-                        {bannerError.hint && (
-                          <p className="mt-0.5 text-[13px] leading-relaxed text-ink-soft">{bannerError.hint}</p>
-                        )}
-                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (startError || needsNewRound) startNewRound();
-                              else submitLine(text);
-                            }}
-                            disabled={
-                              starting || sending || voiceBusy || (!startError && !needsNewRound && !text.trim())
-                            }
-                            className="inline-flex items-center gap-1.5 rounded-full bg-forest px-3.5 py-1.5 text-xs font-bold text-paper transition hover:bg-forest-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            {bannerActionLabel === "Try again" && <RetryIcon className="h-3.5 w-3.5" />}
-                            {bannerActionLabel}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => (startError ? setStartError(null) : setSendError(null))}
-                            className="rounded-full px-3 py-1.5 text-xs font-bold text-ink-soft transition hover:bg-paper hover:text-forest focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
-                          >
-                            Dismiss
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {hintError ? (
-                    <div
-                      role="alert"
-                      aria-label="Hint error"
-                      className="mb-3.5 flex animate-pop items-start gap-3 rounded-2xl border border-chili/25 bg-chili/5 px-3.5 py-3 sm:px-4"
-                    >
-                      <span
-                        className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-chili text-[11px] font-extrabold text-white"
-                        aria-hidden="true"
-                      >
-                        !
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-bold leading-snug text-chili-deep">{hintError.message}</p>
-                        {hintError.hint && (
-                          <p className="mt-0.5 text-[13px] leading-relaxed text-ink-soft">{hintError.hint}</p>
-                        )}
-                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={handleRetryHint}
-                            disabled={!canHint}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-forest px-3.5 py-1.5 text-xs font-bold text-paper transition hover:bg-forest-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            <RetryIcon className="h-3.5 w-3.5" />
-                            Try again
-                          </button>
                           <button
                             type="button"
                             onClick={resetHint}
-                            className="rounded-full px-3 py-1.5 text-xs font-bold text-ink-soft transition hover:bg-paper hover:text-forest focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
+                            aria-label="Dismiss hint"
+                            className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                           >
-                            Dismiss hint
+                            <CloseIcon className="h-3.5 w-3.5" />
                           </button>
                         </div>
-                      </div>
-                    </div>
-                  ) : hintLoading ? (
-                    <div
-                      role="status"
-                      aria-live="polite"
-                      className="mb-3.5 flex animate-pop items-center gap-3 rounded-2xl border border-marigold/70 bg-marigold-soft/55 px-3.5 py-3 sm:px-4"
-                    >
-                      <span
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-forest text-marigold"
-                        aria-hidden="true"
-                      >
-                        <span className="h-4 w-4 animate-spin rounded-full border-2 border-marigold/35 border-t-marigold" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-bold leading-snug text-forest">Finding a useful line…</p>
-                        <p className="mt-0.5 text-xs leading-relaxed text-ink-soft">
-                          Sarvam is translating its Hindi meaning.
+                        <p lang="mr" className="mt-1.5 text-[17px] font-semibold text-[var(--ink-primary)]">
+                          {hint.marathi}
                         </p>
-                      </div>
-                    </div>
-                  ) : hint ? (
-                    <section
-                      aria-label="Bargaining hint"
-                      className="mb-3.5 animate-pop rounded-2xl border border-marigold/70 bg-marigold-soft/35 px-3.5 py-3.5 sm:px-4"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-forest">
-                            <LightbulbIcon className="h-3.5 w-3.5 text-marigold" />
-                            Hint {hint.position + 1} of {hint.total}
-                          </span>
-                          <span className="rounded-full bg-white/75 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.1em] text-forest">
-                            {hint.label}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={resetHint}
-                          aria-label="Dismiss hint"
-                          className="-mr-1 -mt-1 shrink-0 rounded-full p-1.5 text-ink-soft transition hover:bg-white/80 hover:text-forest focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
-                        >
-                          <CloseIcon className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-
-                      <p
-                        lang="mr"
-                        className="mt-2 break-words text-[18px] font-semibold leading-[1.5] text-forest sm:text-[19px]"
-                      >
-                        {hint.marathi}
-                      </p>
-
-                      <p
-                        lang="hi"
-                        className="mt-2 border-t border-dashed border-marigold/60 pt-2 text-[14px] leading-relaxed text-ink-soft sm:text-[15px]"
-                      >
-                        <span className="mr-2 inline-block rounded-md bg-white/75 px-1.5 py-0.5 align-middle text-[10px] font-bold uppercase tracking-[0.14em] text-ink-soft">
-                          हिंदी
-                        </span>
-                        {hint.hindi}
-                      </p>
-
-                      {hint.tip && (
-                        <p className="mt-2.5 flex items-start gap-1.5 text-xs leading-relaxed text-ink-soft">
-                          <LightbulbIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-marigold" />
-                          <span>{hint.tip}</span>
+                        <p lang="hi" className="mt-0.5 text-xs text-[var(--ink-muted)]">
+                          {hint.hindi}
                         </p>
-                      )}
-
-                      <div className="mt-3 flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={handleUseHint}
-                          disabled={sending || starting || voiceBusy}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-forest px-3.5 py-1.5 text-xs font-bold text-paper transition hover:bg-forest-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          <CheckIcon className="h-3.5 w-3.5" />
-                          Use this line
-                        </button>
-                        {hint.total > 1 && (
+                        <div className="mt-2.5 flex flex-wrap gap-2">
                           <button
                             type="button"
-                            onClick={handleAnotherHint}
-                            disabled={sending || starting || voiceBusy}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-forest/20 bg-white/80 px-3.5 py-1.5 text-xs font-bold text-forest transition hover:border-forest/40 hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest disabled:cursor-not-allowed disabled:opacity-50"
+                            onClick={() => {
+                              const line = hint.marathi;
+                              resetHint();
+                              dismissVoice();
+                              setText(line);
+                              requestAnimationFrame(() => textareaRef.current?.focus());
+                            }}
+                            className="rounded-full px-3 py-1 text-[11px] font-bold text-[var(--accent-ink-on)]"
+                            style={{ backgroundColor: "var(--accent-primary)" }}
                           >
-                            <RetryIcon className="h-3.5 w-3.5" />
-                            Another hint
+                            Use this line
                           </button>
-                        )}
-                      </div>
-                    </section>
-                  ) : (
-                    <div className="mb-3.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-                      <p className="text-[11px] font-semibold leading-snug text-ink-soft/75">
-                        Not sure what to say? Get one line with its meaning.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => requestHint(0)}
-                        disabled={!canHint}
-                        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-marigold/80 bg-marigold-soft/55 px-3 text-xs font-bold text-forest transition hover:border-forest/25 hover:bg-marigold-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        <LightbulbIcon className="h-3.5 w-3.5" />
-                        Hint
-                      </button>
-                    </div>
-                  )}
-
-                  {showStarters && !bannerError && (
-                    <div className="mb-4">
-                      <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-ink-soft/80">
-                        Try a starter line{" "}
-                        <span className="font-semibold normal-case tracking-normal text-ink-soft/65">
-                          · tap to fill, then press Send
-                        </span>
-                      </p>
-                      <div className="mt-2 flex flex-col gap-2">
-                        {starters.map((starter) => (
-                          <button
-                            key={starter.id}
-                            type="button"
-                            onClick={() => handleStarter(starter)}
-                            disabled={sending || starting}
-                            className="group flex w-full items-center justify-between gap-3 rounded-2xl border border-line bg-paper/50 px-3.5 py-2.5 text-left transition hover:border-leaf/40 hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest disabled:cursor-not-allowed disabled:opacity-60"
-                          >
-                            <span className="min-w-0">
-                              <span lang="mr" className="block text-[15px] font-semibold leading-snug text-forest">
-                                {starter.marathi}
-                              </span>
-                              <span lang="hi" className="mt-0.5 block text-xs font-medium leading-snug text-ink-soft">
-                                {starter.hindi}
-                              </span>
-                            </span>
-                            <span
-                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-line bg-card text-base font-bold leading-none text-leaf transition group-hover:border-leaf group-hover:bg-leaf group-hover:text-paper"
-                              aria-hidden="true"
+                          {hint.total > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => requestHint((hint.position + 1) % hint.total)}
+                              className="rounded-full border border-[var(--hairline)] px-3 py-1 text-[11px] font-semibold text-[var(--ink-primary)]"
                             >
-                              +
-                            </span>
+                              Another hint
+                            </button>
+                          )}
+                        </div>
+                      </section>
+                    ) : hintLoading ? (
+                      <p className="mb-2 text-xs italic text-[var(--accent-highlight)]">Finding a helpful line…</p>
+                    ) : hintError ? (
+                      <p role="alert" className="mb-2 text-xs text-[#F2B866]">
+                        {hintError.message}
+                      </p>
+                    ) : null}
+
+                    {showStarters && !bannerError && (
+                      <div className="mb-3 flex flex-wrap gap-1.5 sm:gap-2">
+                        {starters.map((s) => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => {
+                              resetHint();
+                              dismissVoice();
+                              setText(s.marathi);
+                              requestAnimationFrame(() => textareaRef.current?.focus());
+                            }}
+                            className="rounded-full border border-[var(--hairline-soft)] bg-black/30 px-3 py-1.5 text-xs font-semibold text-[var(--ink-primary)] hover:border-[var(--accent-highlight)]"
+                          >
+                            <span lang="mr">{s.marathi}</span>
                           </button>
                         ))}
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  <VoicePanel
-                    status={voiceStatus}
-                    seconds={voiceSeconds}
-                    result={voiceResult}
-                    error={voiceError}
-                    notice={voiceNotice}
-                    maxSeconds={HOLD_MAX_SECONDS}
-                    amounts={reviewAmounts}
-                    amountsArePrices={reviewAmountsArePrices}
-                    onRetry={handleRetryVoice}
-                    onDismiss={dismissVoice}
-                    onCancel={cancelVoice}
-                  />
-
-                  <div className="rounded-2xl border border-line bg-paper/50 transition focus-within:border-leaf focus-within:bg-white focus-within:ring-4 focus-within:ring-leaf/10">
-                    <textarea
-                      ref={textareaRef}
-                      id="player-line"
-                      value={text}
-                      onChange={(event) => setText(event.target.value)}
-                      onKeyDown={handleTextKeyDown}
-                      maxLength={MAX_CHARS}
-                      rows={2}
-                      disabled={sending || starting || voiceBusy}
-                      placeholder="Type in Marathi, Hindi or Hinglish…"
-                      aria-label={`Your line for ${shopkeeperEnglish}`}
-                      className="block min-h-[52px] w-full resize-none rounded-2xl bg-transparent px-3.5 pt-3 text-[16px] font-semibold leading-relaxed text-ink outline-none placeholder:font-medium placeholder:text-ink-soft/45 disabled:opacity-60 sm:text-[17px]"
+                    <VoicePanel
+                      status={voiceStatus}
+                      seconds={voiceSeconds}
+                      result={voiceResult}
+                      error={voiceError}
+                      notice={voiceNotice}
+                      maxSeconds={HOLD_MAX_SECONDS}
+                      amounts={reviewAmounts}
+                      amountsArePrices={reviewAmountsArePrices}
+                      onRetry={() => {
+                        remindVoice();
+                        requestAnimationFrame(() => micButtonRef.current?.focus());
+                      }}
+                      onDismiss={dismissVoice}
+                      onCancel={cancelVoice}
                     />
-                    <div className="flex items-center justify-between gap-2 px-3.5 pb-2 text-[11px] font-semibold text-ink-soft/75">
-                      <span className="inline-flex min-w-0 items-center gap-1.5">{voiceFooter}</span>
-                      <span className="shrink-0 tabular-nums">
-                        {text.length} / {MAX_CHARS}
-                      </span>
-                    </div>
-                  </div>
 
-                  <div className="mt-2.5 flex items-stretch gap-2.5">
-                    <button
-                      ref={micButtonRef}
-                      type="button"
-                      {...holdHandlers}
-                      disabled={!canTalk}
-                      aria-describedby="voice-help"
-                      className={`hold-button relative inline-flex h-12 min-w-0 flex-1 items-center justify-center gap-2 rounded-2xl px-3 text-sm font-bold transition duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-marigold-soft/70 ${micClasses}`}
-                    >
-                      {voiceStatus === "transcribing" ? (
-                        <span
-                          className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-ink-soft/30 border-t-ink-soft"
-                          aria-hidden="true"
+                    {/* Thumb-first mobile / sleek studio desktop voice console */}
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                      <div className="flex-1 rounded-2xl border border-[var(--hairline)] bg-black/35 px-3.5 py-2.5 focus-within:border-[var(--accent-highlight)]">
+                        <textarea
+                          ref={textareaRef}
+                          id="player-line"
+                          value={text}
+                          onChange={(e) => setText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+                            e.preventDefault();
+                            submitLine(text);
+                          }}
+                          maxLength={MAX_CHARS}
+                          rows={1}
+                          disabled={sending || starting || voiceBusy}
+                          placeholder="Or type in Marathi, Hindi, or Hinglish…"
+                          aria-label={`Your line for ${shopkeeperEnglish}`}
+                          className="block w-full resize-none bg-transparent text-[15px] leading-relaxed text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)]/60"
                         />
-                      ) : (
-                        <span className="relative flex h-4 w-4 shrink-0 items-center justify-center">
-                          {voiceStatus === "recording" && (
-                            <span
-                              className="absolute -inset-1.5 animate-halo rounded-full border-2 border-white/70"
-                              aria-hidden="true"
-                            />
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          data-tour="hint-button"
+                          onClick={() => requestHint(0)}
+                          disabled={!canHint}
+                          aria-label="Hint"
+                          title="Get a bargaining hint"
+                          className="inline-flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-full border border-[var(--hairline)] bg-black/30 text-[var(--accent-highlight)] hover:border-[var(--accent-highlight)] disabled:opacity-40 sm:h-11 sm:w-11"
+                        >
+                          <LightbulbIcon className="h-4 w-4" />
+                        </button>
+
+                        <button
+                          ref={micButtonRef}
+                          type="button"
+                          data-tour="mic-button"
+                          {...holdHandlers}
+                          disabled={!canTalk}
+                          className={`hold-button tactile-cta relative inline-flex h-[52px] flex-1 items-center justify-center gap-2 rounded-full border px-4 text-xs font-bold transition disabled:opacity-40 sm:h-11 sm:flex-none ${
+                            voiceStatus === "recording"
+                              ? "rec-viewfinder border-[#FFE169] bg-[#E03126] text-[#FAF2EC]"
+                              : "border-[var(--accent-border)] bg-[var(--surface-elevated)] text-[var(--ink-primary)] hover:border-[var(--accent-highlight)]"
+                          }`}
+                        >
+                          {voiceStatus === "recording" ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold tracking-widest text-[#FFE169]">
+                              <span className="h-2 w-2 animate-pulse rounded-full bg-[#FFE169]" />
+                              REC
+                            </span>
+                          ) : (
+                            <MicIcon className="h-4 w-4" />
                           )}
-                          <MicIcon className="relative h-4 w-4" />
-                        </span>
-                      )}
-                      <span className="truncate">{micLabel}</span>
-                    </button>
+                          <span>{micLabel}</span>
+                        </button>
 
-                    <button
-                      type="submit"
-                      disabled={!canSend}
-                      aria-label={sending ? `${shopkeeperEnglish} is thinking` : "Send your line"}
-                      className="inline-flex h-12 min-w-[88px] shrink-0 items-center justify-center gap-1.5 rounded-2xl bg-forest px-4 text-sm font-bold text-paper shadow-[0_14px_28px_-16px_rgba(23,63,43,0.95)] transition duration-200 hover:-translate-y-0.5 hover:bg-forest-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:translate-y-0"
-                    >
-                      {sending ? (
-                        <span
-                          className="h-4 w-4 animate-spin rounded-full border-2 border-paper/35 border-t-paper"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <>
-                          <SendIcon className="h-[18px] w-[18px]" />
+                        <button
+                          type="submit"
+                          disabled={!canSend}
+                          aria-label={sending ? `${shopkeeperEnglish} is thinking` : "Send your line"}
+                          className="tactile-cta inline-flex h-[52px] shrink-0 items-center justify-center gap-1 rounded-full px-5 text-xs font-bold text-[var(--accent-ink-on)] disabled:opacity-35 sm:h-11 sm:px-4"
+                          style={{ backgroundColor: "var(--accent-primary)" }}
+                        >
+                          <SendIcon className="h-4 w-4" />
                           <span>Send</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  <p id="voice-help" className="mt-2.5 text-[11px] font-semibold leading-snug text-ink-soft/75">
-                    Hold the mic button and speak Marathi, Hindi or Hinglish — let go to see the words. Press Enter
-                    to send · Shift + Enter adds a new line.
-                  </p>
-                </form>
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                </div>
               ))}
           </section>
 
-          {/* ——— Right: the stall ledger ——— */}
-          <aside
-            aria-label={sceneCopy.ledgerTitle}
-            className="flex animate-fade-up flex-col rounded-[28px] border border-line/80 bg-card p-5 shadow-[0_24px_60px_-36px_rgba(23,63,43,0.45)] [animation-delay:80ms] sm:p-7"
+          {/* Clean 3-step Player Journey (zero developer jargon!) */}
+          <div className="mt-10 grid gap-5 border-t border-[var(--hairline-soft)] pt-6 text-xs text-[var(--ink-muted)] sm:grid-cols-3">
+            <div>
+              <p className="font-serif text-base italic text-[var(--accent-highlight)]">01 Listen</p>
+              <p className="mt-1">Hear the real opening price in spoken Pune Marathi.</p>
+            </div>
+            <div>
+              <p className="font-serif text-base italic text-[var(--accent-highlight)]">02 Hold &amp; Haggle</p>
+              <p className="mt-1">Speak Marathi or mixed Hindi; review your words before sending.</p>
+            </div>
+            <div>
+              <p className="font-serif text-base italic text-[var(--accent-highlight)]">03 Beat the Price</p>
+              <p className="mt-1">Score /100 (60% price · 20% politeness · 20% Marathi) + 3 better phrases.</p>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <footer className="relative z-10 mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-2 border-t border-[var(--hairline-soft)] px-4 py-5 text-[11px] text-[var(--ink-muted)] sm:px-6 lg:px-8">
+        <span>Mol-Bhav · Powered by Sarvam AI · Fixed code sets the price</span>
+        <div className="flex items-center gap-4">
+          <button
+            type="button"
+            onClick={() => setShowSplash(true)}
+            className="underline decoration-[var(--hairline)] underline-offset-4 hover:text-[var(--ink-primary)]"
           >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-[0.2em] text-ink-soft/85">
-                {sceneCopy.ledgerTitle}
-              </span>
-              <span className="rounded-full bg-marigold-soft px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-forest">
-                {sceneCopy.liveBadge}
-              </span>
-            </div>
-            <h2 className="mt-2 font-display text-[26px] font-semibold leading-tight tracking-tight text-forest sm:text-[28px]">
-              {sceneCopy.bargainTitle}
-            </h2>
-            <p className="mt-2 text-[15px] leading-relaxed text-ink-soft">
-              {shopkeeperEnglish} is live at the {sceneSpot}. You bring Hindi or Marathi; he answers in Marathi, and
-              code keeps the {sceneCopy.priceWord} honest.
-            </p>
+            Replay shutter
+          </button>
+          <span>
+            {sceneFooterLabel} · {stallName} · {role}
+          </span>
+        </div>
+      </footer>
 
-            {/* Item + code-set ask price */}
-            <div className="mt-5 rounded-2xl border border-line bg-paper/55 p-4">
-              <div className="flex items-center gap-3.5">
-                <div
-                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-2 border-forest/10 bg-marigold pb-1 text-lg font-extrabold text-forest shadow-[inset_0_-3px_0_rgba(23,63,43,0.12)]"
-                  aria-hidden="true"
-                >
-                  {sceneCopy.itemGlyph}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="font-display text-lg font-semibold leading-tight text-forest">
-                    <span lang="mr">{item.marathi}</span>
-                    <span className="font-sans text-sm font-semibold text-ink-soft"> · {item.hindi}</span>
-                  </p>
-                  <p className="mt-0.5 text-xs font-semibold leading-snug text-ink-soft">{sceneCopy.itemSubline}</p>
-                </div>
-                <div className="shrink-0 text-right">
-                  <p className="font-display text-[30px] font-semibold leading-none tracking-tight text-forest">
-                    ₹{askPrice}
-                  </p>
-                  <p className="mt-1 text-[10px] font-bold uppercase tracking-[0.14em] text-ink-soft/80">
-                    {sceneCopy.perUnit}
-                  </p>
-                </div>
-              </div>
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-line pt-3">
-                <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-ink-soft/80">
-                  {isDeal
-                    ? "Deal agreed"
-                    : isWalkAway
-                      ? `Last ${sceneCopy.askWord}`
-                      : isFinished
-                        ? `Final ${sceneCopy.askWord}`
-                        : `${shopkeeperEnglish}’s ${sceneCopy.askWord}`}
-                </span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-forest/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-forest">
-                  <CheckIcon className="h-3 w-3" />
-                  Set by code · not the AI
-                </span>
-              </div>
-            </div>
-
-            {/* 8-turn round progress */}
-            <div className="mt-4 rounded-2xl border border-line bg-paper/55 p-4">
-              <div className="flex items-baseline justify-between gap-3">
-                <h3 className="text-sm font-bold text-forest">Round progress</h3>
-                <span className="text-xs font-bold tabular-nums text-ink-soft">
-                  {turnNumber} / {maxTurns} turns
-                </span>
-              </div>
-              <ol
-                className="mt-3 flex items-center justify-between gap-1"
-                aria-label={`Turn ${turnNumber} of ${maxTurns} used`}
-              >
-                {Array.from({ length: maxTurns }, (_, index) => {
-                  const step = index + 1;
-                  const done = step <= turnNumber;
-                  const current = step === turnNumber + 1 && isActiveRound;
-                  return (
-                    <li
-                      key={step}
-                      aria-current={current ? "step" : undefined}
-                      className="flex flex-1 items-center justify-center"
-                    >
-                      <span
-                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-extrabold tabular-nums transition-colors sm:h-7 sm:w-7 sm:text-[11px] ${
-                          done
-                            ? "bg-forest text-paper"
-                            : current
-                              ? "border-2 border-marigold bg-marigold-soft text-forest"
-                              : "border border-line bg-card text-ink-soft/55"
-                        }`}
-                      >
-                        {done ? <CheckIcon className="h-3 w-3 sm:h-3.5 sm:w-3.5" /> : step}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ol>
-              <p className="mt-3 text-xs leading-relaxed text-ink-soft">
-                {isDeal
-                  ? `Deal agreed at ₹${dealPrice} per ${sceneCopy.unit} on turn ${turnNumber}. Start a fresh round to bargain again.`
-                  : isWalkAway
-                    ? `You walked away on turn ${turnNumber} with no deal. Start a fresh round to try again.`
-                    : isFinished
-                      ? `This round is over after ${maxTurns} turns with no deal. Start a fresh round to keep bargaining.`
-                      : isActiveRound
-                        ? `Turn ${Math.min(turnNumber + 1, maxTurns)} is yours. A round ends on a deal, a walk-away, or after turn ${maxTurns}.`
-                        : `A round ends on a deal, a walk-away, or after turn ${maxTurns}.`}
-              </p>
-            </div>
-
-            {/* Voice selector */}
-            <fieldset className="mt-4 rounded-2xl border border-line bg-paper/55 p-4">
-              <legend className="sr-only">{shopkeeperEnglish}’s voice</legend>
-              <div className="flex items-baseline justify-between gap-3">
-                <h3 className="text-sm font-bold text-forest">{shopkeeperEnglish}’s voice</h3>
-                <span className="text-[11px] font-semibold text-ink-soft/80">Bulbul v4 Flash</span>
-              </div>
-              <div className="mt-2.5 grid grid-cols-2 gap-2">
-                {VOICES.map((voice) => {
-                  const active = speaker === voice.id;
-                  return (
-                    <button
-                      key={voice.id}
-                      type="button"
-                      onClick={() => handleSpeakerChange(voice.id)}
-                      aria-pressed={active}
-                      className={`flex min-w-0 flex-col rounded-2xl border px-3.5 py-2 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest ${
-                        active
-                          ? "border-forest bg-forest text-paper shadow-[0_8px_16px_-10px_rgba(23,63,43,0.9)]"
-                          : "border-line bg-card text-ink hover:border-forest/25 hover:bg-paper"
-                      }`}
-                    >
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="truncate text-[13px] font-bold">{voice.name}</span>
-                        {active && <CheckIcon className="h-3.5 w-3.5 shrink-0 text-marigold" />}
-                      </span>
-                      <span
-                        className={`mt-0.5 truncate text-[11px] font-semibold ${
-                          active ? "text-paper/75" : "text-ink-soft/80"
-                        }`}
-                      >
-                        {voice.style}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="mt-2.5 text-[11px] font-semibold leading-snug text-ink-soft/80">
-                Changing voice clears recorded replies. Press play on any line to hear it in the new voice.
-              </p>
-            </fieldset>
-
-            {/* New round */}
-            <button
-              type="button"
-              onClick={startNewRound}
-              disabled={starting || sending || !conversation}
-              className={`mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl px-5 text-sm font-bold transition duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 ${
-                isFinished
-                  ? "bg-forest text-paper shadow-[0_16px_32px_-18px_rgba(23,63,43,0.95)] hover:-translate-y-0.5 hover:bg-forest-deep"
-                  : "border border-forest/20 bg-paper/60 text-forest hover:border-forest/40 hover:bg-paper"
-              }`}
-            >
-              {starting ? (
-                <span
-                  className={`h-4 w-4 animate-spin rounded-full border-2 ${
-                    isFinished ? "border-paper/35 border-t-paper" : "border-forest/25 border-t-forest"
-                  }`}
-                  aria-hidden="true"
-                />
-              ) : (
-                <RetryIcon className="h-4 w-4" />
-              )}
-              {starting ? `Opening ${shopkeeperEnglish}’s ${sceneSpot}…` : isFinished ? "Start a new round" : "New round"}
-            </button>
-
-            {/* Guardrail note */}
-            <div className="mt-4 rounded-2xl border border-marigold/50 bg-marigold-soft/55 px-4 py-3.5">
-              <div className="flex items-start gap-3">
-                <span
-                  className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-forest font-display text-sm font-semibold text-marigold"
-                  aria-hidden="true"
-                >
-                  ₹
-                </span>
-                <div className="min-w-0">
-                  <p className="text-sm font-bold leading-snug text-forest">Why the AI can’t change the price</p>
-                  <p className="mt-1 text-xs leading-relaxed text-ink-soft">
-                    The Sarvam model only <strong className="font-bold text-forest">labels</strong> your line and{" "}
-                    <strong className="font-bold text-forest">writes</strong> {shopkeeperEnglish}’s reply. The{" "}
-                    {sceneCopy.isAuto ? "fare" : "ask price"} and every price decision live in server code (
-                    <code className="rounded bg-card/70 px-1 py-0.5 font-mono text-[10px] text-forest">
-                      bargaining.js
-                    </code>
-                    ), so clever prompting can’t talk the {sceneCopy.agentWord} into a different {sceneCopy.priceWord}.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </aside>
-
-          {/* ——— How each turn travels ——— */}
-          <section
-            aria-label="How each turn is generated"
-            className="grid animate-fade-up gap-4 rounded-3xl border border-line/70 bg-card/60 px-5 py-4 [animation-delay:160ms] sm:grid-cols-2 sm:gap-5 sm:px-7 lg:col-span-2 lg:grid-cols-4"
-          >
-            <PipelineStep number="01" title="You speak or type a line">
-              Hold the mic button and speak Marathi, Hindi or Hinglish — Sarvam{" "}
-              <code className="rounded bg-paper px-1 py-0.5 font-mono text-[10.5px] text-forest">saaras:v4</code> writes
-              it down for you to check before sending. Or type instead.
-            </PipelineStep>
-            <PipelineStep number="02" title="Sarvam labels the turn">
-              <span lang="en">
-                <code className="rounded bg-paper px-1 py-0.5 font-mono text-[10.5px] text-forest">
-                  sarvam-105b-conversations
-                </code>{" "}
-                reads your intent, offer, politeness and reason — nothing else.
-              </span>
-            </PipelineStep>
-            <PipelineStep number="03" title="Code sets the price">
-              <code className="rounded bg-paper px-1 py-0.5 font-mono text-[10.5px] text-forest">bargaining.js</code>{" "}
-              decides what {shopkeeperEnglish} may charge or accept. The model never does.
-            </PipelineStep>
-            <PipelineStep number="04" title={`${shopkeeperEnglish} answers`}>
-              The model writes short Marathi using only the allowed price; Bulbul gives it a voice.
-            </PipelineStep>
-          </section>
-        </main>
-
-        <footer className="flex flex-wrap items-center justify-between gap-2 px-5 pb-6 pt-1 text-[11px] font-semibold text-ink-soft/70 sm:px-8">
-          <span>Mol-Bhav · Learn Indian languages by bargaining.</span>
-          <span>Hindi → Marathi · {sceneFooterLabel}</span>
-        </footer>
-      </div>
-
-      {/* Hidden audio engine. One clip plays at a time; the source is set imperatively. */}
       <audio
         ref={audioRef}
         preload="auto"
-        onLoadedMetadata={handleAudioLoadedMetadata}
-        onTimeUpdate={handleAudioTimeUpdate}
-        onPlay={handleAudioPlay}
-        onPause={handleAudioPause}
-        onEnded={handleAudioEnded}
-        onError={handleAudioError}
+        onLoadedMetadata={(e) => setDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
+        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+        onPlay={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
+        onEnded={() => {
+          setIsPlaying(false);
+          setCurrentTime(0);
+          if (audioRef.current) audioRef.current.currentTime = 0;
+        }}
+        onError={() => {
+          const id = activeClipIdRef.current;
+          if (id) setClipState(id, { status: "error", error: { message: "Audio could not be played." } });
+          setIsPlaying(false);
+        }}
         className="hidden"
       />
     </div>
