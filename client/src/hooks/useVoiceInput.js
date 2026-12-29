@@ -15,7 +15,7 @@ const RECORDER_MIME_CANDIDATES = [
 
 const MIN_RECORDING_SECONDS = 0.35;
 const TICK_MS = 200;
-const SILENCE_RMS_THRESHOLD = 0.002; // ~-54 dBFS: below this, the mic heard nothing at all
+const SILENCE_RMS_THRESHOLD = 0.0008; // ~-62 dBFS: only reject pure dead silence, never quiet mics
 const MIN_LEVEL_READINGS = 3; // trust the silence check only after ~0.6 s of samples
 const BUSY_STATUSES = new Set(["requesting", "recording", "transcribing"]);
 
@@ -50,6 +50,7 @@ export function useVoiceInput({ blocked = false, maxSeconds = 29, maxChars = 500
   const onRecordStartRef = useRef(onRecordStart);
 
   const holdRef = useRef(false);
+  const handsFreeRef = useRef(false);
   const attemptRef = useRef(0);
   const recorderRef = useRef(null);
   const streamRef = useRef(null);
@@ -131,7 +132,10 @@ export function useVoiceInput({ blocked = false, maxSeconds = 29, maxChars = 500
     async (attempt, recorder) => {
       clearTick();
       holdRef.current = false;
-      stopStream();
+      handsFreeRef.current = false;
+      // Close the loudness analyser context, but keep the mic stream alive so
+      // subsequent holds/taps start instantaneously in 0 ms without re-prompting.
+      closeAudioAnalysis();
       if (recorderRef.current === recorder) recorderRef.current = null;
 
       const chunks = chunksRef.current;
@@ -239,7 +243,7 @@ export function useVoiceInput({ blocked = false, maxSeconds = 29, maxChars = 500
         if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    [clearTick, setVoiceStatus, stopStream],
+    [clearTick, closeAudioAnalysis, setVoiceStatus],
   );
 
   const beginRecording = useCallback(
@@ -260,54 +264,60 @@ export function useVoiceInput({ blocked = false, maxSeconds = 29, maxChars = 500
         return;
       }
 
-      let stream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      } catch (caught) {
-        if (attempt !== attemptRef.current) return;
-        holdRef.current = false;
-        const name = caught?.name || "";
-        let message = "Could not start the microphone.";
-        let hint = "Check your microphone, then hold the mic button and try again.";
-        if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
-          message = "Microphone permission was blocked.";
-          hint = "Allow microphone access for this site in your browser’s address bar, then hold the mic and try again.";
-        } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-          message = "No microphone was found.";
-          hint = "Connect a microphone (or check your system input), then hold the mic and try again.";
-        } else if (name === "NotReadableError" || name === "TrackStartError") {
-          message = "Your microphone is busy in another app.";
-          hint = "Close the other app using the mic, then hold the mic button and try again.";
-        }
-        setError({ code: `MIC_${name || "ERROR"}`, message, hint });
-        setVoiceStatus("error");
-        return;
-      }
+      // Reuse an already-granted live stream so recording starts instantaneously (0 ms).
+      let stream = streamRef.current;
+      const streamAlive =
+        stream && stream.getAudioTracks().some((track) => track.readyState === "live" && !track.muted);
 
-      // The player may have let go while the browser was asking for permission
-      // (or a newer attempt/cancel replaced this one).
-      if (attempt !== attemptRef.current || !holdRef.current) {
-        for (const track of stream.getTracks()) {
-          try {
-            track.stop();
-          } catch {
-            // Already stopped.
+      if (!streamAlive) {
+        if (stream) stopStream();
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } catch (caught) {
+          if (attempt !== attemptRef.current) return;
+          holdRef.current = false;
+          handsFreeRef.current = false;
+          const name = caught?.name || "";
+          let message = "Could not start the microphone.";
+          let hint = "Check your microphone, then try again.";
+          if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
+            message = "Microphone permission was blocked.";
+            hint = "Allow microphone access for this site in your browser’s address bar, then try again.";
+          } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+            message = "No microphone was found.";
+            hint = "Connect a microphone (or check your system input), then try again.";
+          } else if (name === "NotReadableError" || name === "TrackStartError") {
+            message = "Your microphone is busy in another app.";
+            hint = "Close the other app using the mic, then try again.";
           }
+          setError({ code: `MIC_${name || "ERROR"}`, message, hint });
+          setVoiceStatus("error");
+          return;
         }
-        if (attempt === attemptRef.current) {
-          // Permission was just granted, but the button was already released.
-          setNotice({
-            code: "MIC_READY",
-            message: "Ready when you are.",
-            hint: "Hold the mic button while you say your line, then let go.",
-          });
-          setSeconds(0);
-          setVoiceStatus("idle");
+        // If this attempt was explicitly cancelled while permission was open, stop the new stream cleanly.
+        if (attempt !== attemptRef.current) {
+          for (const track of stream.getTracks()) {
+            try {
+              track.stop();
+            } catch {
+              // Already stopped.
+            }
+          }
+          return;
         }
+        streamRef.current = stream;
+      }
+
+      if (attempt !== attemptRef.current) {
         return;
       }
 
-      streamRef.current = stream;
+      // If the user lifted/moved their finger while clicking "Allow", keep going in
+      // hands-free mode so recording starts IMMEDIATELY instead of dropping their speech!
+      if (!holdRef.current) {
+        handsFreeRef.current = true;
+      }
+
       chunksRef.current = [];
 
       let recorder;
@@ -360,16 +370,18 @@ export function useVoiceInput({ blocked = false, maxSeconds = 29, maxChars = 500
       };
 
       try {
-        recorder.start();
+        // Flush chunks every 250ms so quick releases and Safari always have audio bytes.
+        recorder.start(250);
       } catch {
         stopStream();
         recorderRef.current = null;
         holdRef.current = false;
+        handsFreeRef.current = false;
         if (attempt !== attemptRef.current) return;
         setError({
           code: "RECORDING_FAILED",
           message: "The recording could not start.",
-          hint: "Check your microphone, then hold the mic button and try again.",
+          hint: "Check your microphone, then hold or tap the mic button and try again.",
         });
         setVoiceStatus("error");
         return;
@@ -447,8 +459,27 @@ export function useVoiceInput({ blocked = false, maxSeconds = 29, maxChars = 500
   );
 
   const startHold = useCallback(() => {
-    if (blockedRef.current || BUSY_STATUSES.has(statusRef.current)) return;
+    if (blockedRef.current) return;
+
+    // If currently recording in hands-free mode (e.g. after permission popup or quick tap),
+    // pressing the button again cleanly stops and transcribes!
+    if (statusRef.current === "recording") {
+      handsFreeRef.current = false;
+      holdRef.current = false;
+      const recorder = recorderRef.current;
+      if (recorder && recorder.state === "recording") {
+        try {
+          recorder.stop();
+        } catch {
+          // onstop/onerror already handled cleanup.
+        }
+      }
+      return;
+    }
+
+    if (BUSY_STATUSES.has(statusRef.current)) return;
     holdRef.current = true;
+    handsFreeRef.current = false;
     const attempt = attemptRef.current + 1;
     attemptRef.current = attempt;
     elapsedRef.current = 0;
@@ -464,23 +495,28 @@ export function useVoiceInput({ blocked = false, maxSeconds = 29, maxChars = 500
 
   const endHold = useCallback(() => {
     holdRef.current = false;
+    if (statusRef.current === "requesting") {
+      // Finger lifted while waiting for the browser mic prompt: DO NOT cancel!
+      // Switch to hands-free so recording starts automatically the instant "Allow" is clicked.
+      handsFreeRef.current = true;
+      return;
+    }
     const recorder = recorderRef.current;
     if (recorder && recorder.state === "recording") {
+      const elapsed = (Date.now() - startedAtRef.current) / 1000;
+      if (handsFreeRef.current) return; // Wait for explicit Stop tap.
+      if (elapsed < MIN_RECORDING_SECONDS) {
+        // Quick tap! Keep recording hands-free so user can speak naturally and tap to stop.
+        handsFreeRef.current = true;
+        return;
+      }
       try {
         recorder.stop();
       } catch {
         // onstop/onerror already handled cleanup.
       }
-      return;
     }
-    if (statusRef.current === "requesting") {
-      // Let go before permission arrived. Keep the attempt alive so that if the
-      // browser grants permission a moment later we can show a "hold again" note.
-      clearTick();
-      setSeconds(0);
-      setVoiceStatus("idle");
-    }
-  }, [clearTick, setVoiceStatus]);
+  }, []);
 
   // Stops everything and goes back to idle. Safe to call in any state.
   const cancel = useCallback(() => {

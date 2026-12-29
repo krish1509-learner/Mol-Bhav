@@ -25,9 +25,9 @@ function detectTier() {
 }
 
 const TIER_CONFIG = {
-  high: { dpr: 1.75, texSize: 512, particles: 150, segW: 52, segH: 38, autoSeg: 24, droplets: 28, aa: true },
-  medium: { dpr: 1.35, texSize: 384, particles: 88, segW: 38, segH: 28, autoSeg: 18, droplets: 20, aa: true },
-  low: { dpr: 1.0, texSize: 256, particles: 44, segW: 28, segH: 20, autoSeg: 14, droplets: 14, aa: false },
+  high: { dpr: 1.75, texSize: 512, particles: 130, segW: 52, segH: 38, autoSeg: 24, droplets: 14, aa: true },
+  medium: { dpr: 1.35, texSize: 384, particles: 80, segW: 38, segH: 28, autoSeg: 18, droplets: 10, aa: true },
+  low: { dpr: 1.0, texSize: 256, particles: 40, segW: 28, segH: 20, autoSeg: 14, droplets: 7, aa: false },
 };
 
 // ─── Global Module-Level Texture Cache (Zero Regen on Switch/Remount) ────────
@@ -47,22 +47,22 @@ function getTomatoTextures(size) {
   const { c: diffC, ctx: dCtx } = makeCanvas(size);
   const { c: roughC, ctx: rCtx } = makeCanvas(size);
 
-  // Rich multi-tone heirloom red fading to warm scarlet-amber near the calyx
+  // Velvety deep heirloom crimson fading softly toward warm russet near the calyx
   const grad = dCtx.createLinearGradient(0, 0, 0, size);
-  grad.addColorStop(0, "#7E170F");
-  grad.addColorStop(0.16, "#B92818");
-  grad.addColorStop(0.36, "#DF3524");
-  grad.addColorStop(0.72, "#C42217");
-  grad.addColorStop(1, "#5E100B");
+  grad.addColorStop(0, "#66120C");
+  grad.addColorStop(0.18, "#9E2115");
+  grad.addColorStop(0.4, "#C42A1B");
+  grad.addColorStop(0.76, "#A81B12");
+  grad.addColorStop(1, "#4A0C08");
   dCtx.fillStyle = grad;
   dCtx.fillRect(0, 0, size, size);
 
-  // Sunlit upper shoulder lobes
+  // Subtle warm upper shoulder lobes (no blown-out orange highlight!)
   for (let i = 0; i < 7; i += 1) {
     const x = (i / 7) * size + size / 14;
-    const rg = dCtx.createRadialGradient(x, size * 0.24, 4, x, size * 0.36, size * 0.14);
-    rg.addColorStop(0, "rgba(244, 152, 58, 0.28)");
-    rg.addColorStop(1, "rgba(200, 34, 20, 0)");
+    const rg = dCtx.createRadialGradient(x, size * 0.25, 4, x, size * 0.36, size * 0.14);
+    rg.addColorStop(0, "rgba(218, 118, 46, 0.16)");
+    rg.addColorStop(1, "rgba(180, 28, 18, 0)");
     dCtx.fillStyle = rg;
     dCtx.fillRect(0, 0, size, size);
   }
@@ -280,11 +280,11 @@ function buildTomatoGroup(cfg) {
   const mat = new THREE.MeshPhysicalMaterial({
     map: tomTex.map,
     roughnessMap: tomTex.roughnessMap,
-    roughness: 0.22,
+    roughness: 0.28,
     metalness: 0.02,
-    clearcoat: 0.94,
-    clearcoatRoughness: 0.12,
-    envMapIntensity: 1.35,
+    clearcoat: 0.82,
+    clearcoatRoughness: 0.18,
+    envMapIntensity: 0.92,
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.y = offsetY;
@@ -353,62 +353,63 @@ function buildTomatoGroup(cfg) {
     ),
   );
 
-  // Fast SINGLE-PASS glossy water droplets (NO transmission multi-pass lag!)
-  const dropGeo = new THREE.SphereGeometry(0.028, 7, 6);
+  // Sparse, realistic translucent clearcoat dewdrop glints (no milky white specks!)
+  const dropGeo = new THREE.SphereGeometry(0.018, 7, 6);
   const dropMat = new THREE.MeshPhysicalMaterial({
-    color: 0xfff6f2,
-    roughness: 0.04,
-    metalness: 0.05,
+    color: 0xffe4d6,
+    roughness: 0.03,
+    metalness: 0.0,
     clearcoat: 1.0,
     transparent: true,
-    opacity: 0.78,
-    envMapIntensity: 2.2,
+    opacity: 0.24,
+    depthWrite: false,
+    envMapIntensity: 1.65,
   });
   const drops = new THREE.InstancedMesh(dropGeo, dropMat, cfg.droplets);
   const dummy = new THREE.Object3D();
   for (let i = 0; i < cfg.droplets; i += 1) {
-    const phi = Math.acos(0.16 + Math.random() * 0.68);
+    const phi = Math.acos(0.24 + Math.random() * 0.56);
     const theta = Math.random() * Math.PI * 2;
     const p = evalTomato(Math.sin(phi) * Math.cos(theta), Math.cos(phi), Math.sin(phi) * Math.sin(theta));
-    p.y += offsetY + 0.008;
+    p.y += offsetY + 0.004;
     dummy.position.copy(p);
-    const s = 0.55 + Math.random() * 0.95;
-    dummy.scale.set(s, s * 0.72, s);
+    const s = 0.65 + Math.random() * 0.7;
+    dummy.scale.set(s, s * 0.62, s);
     dummy.updateMatrix();
     drops.setMatrixAt(i, dummy.matrix);
   }
   rotateGroup.add(drops);
 
-  // Horizontal glossy green mirchi resting FLAT on the damp stone (y = 0)
+  // Horizontal glossy green mirchi resting cleanly flat on the damp stone (y = 0)
   const mirchi = new THREE.Mesh(
     new THREE.TubeGeometry(
       new THREE.CatmullRomCurve3([
-        new THREE.Vector3(1.06, 0.068, 1.0),
-        new THREE.Vector3(1.36, 0.062, 0.76),
-        new THREE.Vector3(1.58, 0.052, 0.42),
-        new THREE.Vector3(1.7, 0.036, 0.1),
+        new THREE.Vector3(0.92, 0.048, 0.92),
+        new THREE.Vector3(1.18, 0.045, 0.72),
+        new THREE.Vector3(1.38, 0.038, 0.44),
+        new THREE.Vector3(1.48, 0.028, 0.16),
       ]),
       14,
-      0.072,
+      0.056,
       8,
       false,
     ),
-    new THREE.MeshPhysicalMaterial({ color: 0x3b8c48, roughness: 0.18, clearcoat: 0.9 }),
+    new THREE.MeshPhysicalMaterial({ color: 0x3b7d45, roughness: 0.22, clearcoat: 0.72 }),
   );
   group.add(mirchi);
 
-  // Layered coriander leaves on the stone
+  // Layered coriander leaves resting flush on the stone near the base
   const leafMat = new THREE.MeshStandardMaterial({
     map: getLeafTexture(),
     transparent: true,
     alphaTest: 0.2,
     side: THREE.DoubleSide,
-    roughness: 0.5,
+    roughness: 0.55,
   });
-  const leafGeo = new THREE.PlaneGeometry(0.62, 0.62);
+  const leafGeo = new THREE.PlaneGeometry(0.56, 0.56);
   [
-    { pos: [-1.24, 0.02, 0.96], rot: [-Math.PI / 2, 0, 0.55] },
-    { pos: [-0.9, 0.03, 1.24], rot: [-Math.PI / 2, 0, -0.45] },
+    { pos: [-1.06, 0.015, 0.88], rot: [-Math.PI / 2, 0, 0.55] },
+    { pos: [-0.78, 0.022, 1.1], rot: [-Math.PI / 2, 0, -0.45] },
   ].forEach((c) => {
     const lm = new THREE.Mesh(leafGeo, leafMat);
     lm.position.set(...c.pos);
@@ -416,19 +417,19 @@ function buildTomatoGroup(cfg) {
     group.add(lm);
   });
 
-  // 2 Brushed-brass ₹ coins cleanly outside the tomato silhouette
+  // Grounded brushed-brass ₹ coins resting neatly beside the base (zero floating debris!)
   const coinTex = getBrassCoinTextures(Math.min(cfg.texSize, 256));
-  const coinEdge = new THREE.MeshStandardMaterial({ color: 0xb6812c, metalness: 0.92, roughness: 0.26 });
+  const coinEdge = new THREE.MeshStandardMaterial({ color: 0x9c7028, metalness: 0.9, roughness: 0.3 });
   const coinFace = new THREE.MeshStandardMaterial({
     map: coinTex,
-    metalness: 0.88,
-    roughness: 0.22,
-    envMapIntensity: 1.4,
+    metalness: 0.86,
+    roughness: 0.26,
+    envMapIntensity: 1.2,
   });
-  const coinGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.05, 22);
+  const coinGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.048, 22);
   const coins = [
-    { pos: [-1.62, 0.026, 0.2], rot: [0, 0.6, 0], float: false },
-    { pos: [1.85, 0.88, -0.75], rot: [0.6, -0.4, 0.28], float: true, baseY: 0.88 },
+    { pos: [-1.42, 0.025, 0.36], rot: [0, 0.6, 0], float: false },
+    { pos: [1.46, 0.025, -0.32], rot: [0, -0.4, 0], float: false },
   ].map((c) => {
     const m = new THREE.Mesh(coinGeo, [coinEdge, coinFace, coinFace]);
     m.position.set(...c.pos);
@@ -923,7 +924,7 @@ const MarketStage3D = forwardRef(function MarketStage3D(
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setClearColor(0x000000, 0);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.04;
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -932,15 +933,15 @@ const MarketStage3D = forwardRef(function MarketStage3D(
 
     const camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.1, 60);
 
-    // ─── Lighting Rig (Shifts dramatically Red vs Yellow!) ───────────────────
+    // ─── Restrained Studio Lighting Rig ──────────────────────────────────────
     const isAutoStart = sceneIdRef.current === "auto-driver";
-    scene.add(new THREE.HemisphereLight(0xfff1dc, 0x1a1410, 0.68));
+    scene.add(new THREE.HemisphereLight(0xfff1dc, 0x1a1410, 0.62));
 
-    const keyLight = new THREE.PointLight(isAutoStart ? 0xffe169 : 0xf4c37a, 46, 26);
+    const keyLight = new THREE.PointLight(isAutoStart ? 0xe8c474 : 0xebc488, 28, 26);
     keyLight.position.set(3.2, 4.4, 4.0);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(isAutoStart ? 0xf5c518 : 0xe03126, 1.85);
+    const rimLight = new THREE.DirectionalLight(isAutoStart ? 0xd69f4e : 0xc44d3a, 1.35);
     rimLight.position.set(-4.5, 2.8, -3.5);
     scene.add(rimLight);
 
@@ -1243,7 +1244,7 @@ const MarketStage3D = forwardRef(function MarketStage3D(
     }
     solveFraming(sceneIdRef.current);
 
-    // Pre-compile active shaders during shutter-closed time for 0-stutter reveal
+    // Pre-compile active shaders during intro playback for 0-stutter reveal
     try {
       renderer.compile(scene, camera);
     } catch {
@@ -1257,27 +1258,27 @@ const MarketStage3D = forwardRef(function MarketStage3D(
       const outgoing = toAuto ? vegData.group : ad?.group;
 
       gsap.to(floorUniforms.uTint.value, {
-        r: new THREE.Color(toAuto ? 0xf5c518 : 0xe03126).r,
-        g: new THREE.Color(toAuto ? 0xf5c518 : 0xe03126).g,
-        b: new THREE.Color(toAuto ? 0xf5c518 : 0xe03126).b,
+        r: new THREE.Color(toAuto ? 0xd69f4e : 0xc44d3a).r,
+        g: new THREE.Color(toAuto ? 0xd69f4e : 0xc44d3a).g,
+        b: new THREE.Color(toAuto ? 0xd69f4e : 0xc44d3a).b,
         duration: 0.65,
       });
       gsap.to(floorUniforms.uGlow.value, {
-        r: new THREE.Color(toAuto ? 0xffe169 : 0xf2b866).r,
-        g: new THREE.Color(toAuto ? 0xffe169 : 0xf2b866).g,
-        b: new THREE.Color(toAuto ? 0xffe169 : 0xf2b866).b,
+        r: new THREE.Color(toAuto ? 0xe3b266 : 0xe3b266).r,
+        g: new THREE.Color(toAuto ? 0xe3b266 : 0xe3b266).g,
+        b: new THREE.Color(toAuto ? 0xe3b266 : 0xe3b266).b,
         duration: 0.65,
       });
       gsap.to(rimLight.color, {
-        r: new THREE.Color(toAuto ? 0xf5c518 : 0xe03126).r,
-        g: new THREE.Color(toAuto ? 0xf5c518 : 0xe03126).g,
-        b: new THREE.Color(toAuto ? 0xf5c518 : 0xe03126).b,
+        r: new THREE.Color(toAuto ? 0xd69f4e : 0xc44d3a).r,
+        g: new THREE.Color(toAuto ? 0xd69f4e : 0xc44d3a).g,
+        b: new THREE.Color(toAuto ? 0xd69f4e : 0xc44d3a).b,
         duration: 0.65,
       });
       gsap.to(keyLight.color, {
-        r: new THREE.Color(toAuto ? 0xffe169 : 0xf4c37a).r,
-        g: new THREE.Color(toAuto ? 0xffe169 : 0xf4c37a).g,
-        b: new THREE.Color(toAuto ? 0xffe169 : 0xf4c37a).b,
+        r: new THREE.Color(toAuto ? 0xe8c474 : 0xebc488).r,
+        g: new THREE.Color(toAuto ? 0xe8c474 : 0xebc488).g,
+        b: new THREE.Color(toAuto ? 0xe8c474 : 0xebc488).b,
         duration: 0.65,
       });
       gsap.to(pUniforms.uRain, { value: toAuto ? 1.0 : 0.0, duration: 0.65 });
@@ -1411,7 +1412,7 @@ const MarketStage3D = forwardRef(function MarketStage3D(
 
       keyLight.position.x = 2.8 + spring.x * 2.2;
       keyLight.position.y = 4.0 + spring.y * 1.4;
-      keyLight.intensity = ambientRef.current ? 46 * (1 + Math.sin(t * 7.5) * 0.16) : 46;
+      keyLight.intensity = ambientRef.current ? 28 * (1 + Math.sin(t * 7.5) * 0.14) : 28;
 
       if (!reduced) {
         // Smooth exponential damping for camera & hero framing (eliminates scene-switch camera snap!)

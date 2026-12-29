@@ -48,8 +48,8 @@ export default function VoiceNote({
         onClick={onToggle}
         disabled={status === "loading"}
         aria-label={buttonLabel}
-        className="tactile-cta flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--accent-ink-on)] transition hover:scale-105 disabled:cursor-wait disabled:opacity-80"
-        style={{ backgroundColor: isPlaying ? "var(--accent-tertiary)" : "var(--accent-primary)" }}
+        className="tactile-cta flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--accent-ink-on)] transition hover:scale-105 hover:brightness-110 disabled:cursor-wait disabled:opacity-80"
+        style={{ backgroundColor: isPlaying ? "var(--accent-highlight)" : "var(--accent-primary)" }}
       >
         {status === "loading" ? (
           <span
@@ -77,8 +77,8 @@ export default function VoiceNote({
                 backgroundColor: played
                   ? "var(--accent-highlight)"
                   : isPlaying
-                    ? "rgba(255, 225, 105, 0.35)"
-                    : "rgba(250, 242, 236, 0.24)",
+                    ? "rgba(227, 178, 102, 0.34)"
+                    : "rgba(244, 236, 226, 0.22)",
               }}
               className={`h-full min-w-0 max-w-[2.5px] flex-1 rounded-full transition-colors ${animation}`}
             />

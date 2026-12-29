@@ -17,54 +17,6 @@ function withAudioCtx(muted, fn) {
   }
 }
 
-/** Mechanical corrugated steel rolling-shutter rattle + top latch clunk. */
-export function playShutterFoley(muted) {
-  withAudioCtx(muted, (ctx) => {
-    const dur = 0.78;
-    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < data.length; i += 1) {
-      // Rhythmic slat corrugation rattle modulation
-      const slatRipple = 0.55 + 0.45 * Math.sin(i * 0.016);
-      data[i] = (Math.random() * 2 - 1) * slatRipple;
-    }
-
-    const noise = ctx.createBufferSource();
-    noise.buffer = buf;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = "bandpass";
-    filter.frequency.setValueAtTime(175, ctx.currentTime);
-    filter.frequency.exponentialRampToValueAtTime(460, ctx.currentTime + dur * 0.78);
-    filter.Q.value = 1.9;
-
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.001, ctx.currentTime);
-    gain.gain.linearRampToValueAtTime(0.11, ctx.currentTime + 0.07);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
-
-    noise.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-    noise.start();
-    noise.stop(ctx.currentTime + dur);
-
-    // Metallic top-hood latch clunk
-    const osc = ctx.createOscillator();
-    const clunkGain = ctx.createGain();
-    osc.type = "triangle";
-    osc.frequency.setValueAtTime(145, ctx.currentTime + dur * 0.84);
-    osc.frequency.exponentialRampToValueAtTime(48, ctx.currentTime + dur * 0.96);
-    clunkGain.gain.setValueAtTime(0.001, ctx.currentTime + dur * 0.84);
-    clunkGain.gain.linearRampToValueAtTime(0.14, ctx.currentTime + dur * 0.86);
-    clunkGain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur * 0.99);
-    osc.connect(clunkGain);
-    clunkGain.connect(ctx.destination);
-    osc.start(ctx.currentTime + dur * 0.84);
-    osc.stop(ctx.currentTime + dur);
-  });
-}
-
 /** Crisp brass ₹ coin clink when the negotiated price drops. */
 export function playCoinClink(muted) {
   withAudioCtx(muted, (ctx) => {

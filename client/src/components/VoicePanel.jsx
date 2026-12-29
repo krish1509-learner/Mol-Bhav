@@ -40,7 +40,7 @@ export default function VoicePanel({
       >
         <MicIcon className="h-4 w-4 shrink-0 text-[var(--accent-highlight)]" />
         <p className="min-w-0 flex-1 text-xs font-medium text-[var(--ink-primary)]">
-          Allow microphone access — keep holding the mic button.
+          Tap <strong>Allow</strong> in your browser prompt — recording will start automatically.
         </p>
         <button
           type="button"
@@ -58,10 +58,10 @@ export default function VoicePanel({
       <div
         role="status"
         aria-live="polite"
-        className="mb-3 flex animate-pop flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-[#E03126]/65 bg-[#E03126]/[0.18] px-3.5 py-2.5 sm:flex-nowrap"
+        className="mb-3 flex animate-pop flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-[#C44D3A]/55 bg-[#C44D3A]/[0.14] px-3.5 py-2.5 sm:flex-nowrap"
       >
-        <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#E03126] text-[#FAF2EC]">
-          <span className="absolute inset-0 animate-halo rounded-full border border-[#E03126]" aria-hidden="true" />
+        <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#C44D3A] text-[#F4ECE2]">
+          <span className="absolute inset-0 animate-halo rounded-full border border-[#C44D3A]" aria-hidden="true" />
           <MicIcon className="relative h-3.5 w-3.5" />
         </span>
         <div className="min-w-0 flex-1">
@@ -81,14 +81,14 @@ export default function VoicePanel({
             </span>
           </div>
           <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
-            Speak Marathi, Hindi, or Hinglish — let go to review before sending.
+            Speak Marathi, Hindi, or Hinglish — release or tap Stop to review before sending.
           </p>
         </div>
         <button
           type="button"
           onClick={onCancel}
           aria-label="Cancel recording"
-          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#E03126]/55 bg-black/35 px-2.5 py-1 text-[11px] font-semibold text-[#FAF2EC]"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#C44D3A]/50 bg-black/35 px-2.5 py-1 text-[11px] font-semibold text-[#F4ECE2]"
         >
           <CloseIcon className="h-3 w-3" />
           Cancel
@@ -127,11 +127,11 @@ export default function VoicePanel({
       <div
         role="status"
         aria-live="polite"
-        className="mb-3 animate-pop rounded-2xl border border-[#4C9A52]/55 bg-[var(--surface-elevated)] px-4 py-3"
+        className="mb-3 animate-pop rounded-2xl border border-[#5E8F64]/50 bg-[var(--surface-elevated)] px-4 py-3"
       >
         <div className="flex items-start gap-2.5">
           <span
-            className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#4C9A52] text-[#0E1410]"
+            className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#5E8F64] text-[#0E1410]"
             aria-hidden="true"
           >
             <CheckIcon className="h-3.5 w-3.5" />
@@ -139,7 +139,7 @@ export default function VoicePanel({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-xs font-bold text-[var(--ink-primary)]">Check before sending</p>
-              <span className="rounded-full border border-[#4C9A52]/45 bg-black/35 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#B7DFBA]">
+              <span className="rounded-full border border-[#5E8F64]/45 bg-black/35 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#B7D6BA]">
                 {languageLabel(result.languageCode)}
               </span>
             </div>
@@ -193,9 +193,9 @@ export default function VoicePanel({
     return (
       <div
         role="alert"
-        className="mb-3 flex animate-pop items-start gap-2.5 rounded-2xl border border-[#E03126]/55 bg-[#E03126]/[0.14] px-3.5 py-2.5"
+        className="mb-3 flex animate-pop items-start gap-2.5 rounded-2xl border border-[#C44D3A]/50 bg-[#C44D3A]/[0.12] px-3.5 py-2.5"
       >
-        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#E03126] text-[10px] font-extrabold text-[#FAF2EC]">
+        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#C44D3A] text-[10px] font-extrabold text-[#F4ECE2]">
           !
         </span>
         <div className="min-w-0 flex-1">

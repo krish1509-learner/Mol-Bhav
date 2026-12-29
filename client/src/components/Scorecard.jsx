@@ -76,21 +76,15 @@ function downloadResultCard({ scene, total, maxTotal, hasDeal, dealPrice, startA
 
   const isAuto = scene.id === "auto-driver";
   const bg = ctx.createLinearGradient(0, 0, width, height);
-  if (isAuto) {
-    bg.addColorStop(0, "#141106");
-    bg.addColorStop(0.55, "#241D08");
-    bg.addColorStop(1, "#0D0B05");
-  } else {
-    bg.addColorStop(0, "#180707");
-    bg.addColorStop(0.55, "#2D0C0A");
-    bg.addColorStop(1, "#120606");
-  }
+  bg.addColorStop(0, "#0E0B0A");
+  bg.addColorStop(0.55, "#191411");
+  bg.addColorStop(1, "#0B0908");
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, width, height);
 
-  const accent = isAuto ? "#F5C518" : "#E03126";
-  const highlight = isAuto ? "#FFE169" : "#F2B866";
-  const ink = isAuto ? "#FAF6E8" : "#FAF2EC";
+  const accent = "#D69F4E";
+  const highlight = "#E3B266";
+  const ink = "#F4ECE2";
 
   const glow = ctx.createRadialGradient(220, 140, 20, 220, 140, 360);
   glow.addColorStop(0, `${accent}44`);
@@ -196,13 +190,13 @@ export default function Scorecard({ scorecard, onReplay, starting = false, scene
   const marathiTurns = Number.isFinite(language.marathiTurns) ? language.marathiTurns : 0;
   const languageTurns = Number.isFinite(language.turns) ? language.turns : 0;
 
-  const dialMain = isAuto ? "#F5C518" : "#E03126";
-  const dialHighlight = isAuto ? "#FFE169" : "#F2B866";
+  const dialMain = "#D69F4E";
+  const dialHighlight = "#E3B266";
 
   const isDealStamp = endReason === "deal" || hasDeal;
   const isWalkStamp = endReason === "walk_away";
   const stampText = isDealStamp ? "DEAL!" : isWalkStamp ? "WALKED AWAY" : "8 TURNS UP";
-  const stampColor = isDealStamp ? "#4C9A52" : isWalkStamp ? "#E03126" : dialHighlight;
+  const stampColor = isDealStamp ? "#5E8F64" : isWalkStamp ? "#C44D3A" : dialHighlight;
 
   function handleShareCard() {
     downloadResultCard({

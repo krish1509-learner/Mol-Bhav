@@ -69,64 +69,42 @@
   }
 }
 
-/* ─── SCENE 1: VEGETABLE STALL — CINEMA TOMATO RED ─────────────────────────── */
+/* ─── GLOBAL REFINED OBSIDIAN-ESPRESSO & ANTIQUE BRASS PALETTE ─────────────── */
 :root,
 [data-scene="vegetable-stall"] {
-  --bg-top: #180707;
-  --bg-mid: #290b09;
-  --bg-bottom: #120606;
-  --header-scrim: rgba(24, 7, 7, 0.94);
-  /* Translucent tinted glass WITHOUT costly full-screen backdrop-filter over WebGL */
-  --surface-glass: linear-gradient(165deg, rgba(44, 15, 14, 0.88), rgba(24, 8, 8, 0.92));
-  --surface-deep: rgba(26, 9, 9, 0.9);
-  --surface-elevated: rgba(54, 18, 16, 0.94);
-  --hairline: rgba(235, 92, 74, 0.3);
-  --hairline-soft: rgba(250, 242, 236, 0.13);
-  --ink-primary: #faf2ec; /* >= 14:1 contrast */
-  --ink-muted: #d3bbb2; /* >= 7.8:1 contrast */
-  --accent-primary: #e03126; /* Ripe Tomato Red */
-  --accent-deep: #b81d18; /* Velvet Crimson */
-  --accent-highlight: #f2b866; /* Warm Market Amber micro-accent */
-  --accent-tertiary: #4c9a52; /* Fresh Stem Leaf Green (deltas & deals) */
-  --accent-soft: rgba(224, 49, 38, 0.18);
-  --accent-border: rgba(235, 92, 74, 0.48);
-  --accent-ink-on: #faf2ec;
-  --spotlight-main: rgba(218, 42, 32, 0.36);
-  --spotlight-warm: rgba(242, 184, 102, 0.14);
-  --player-bubble-bg: rgba(224, 49, 38, 0.2);
-  --player-bubble-border: rgba(242, 184, 102, 0.34);
-  --meter-bg: #260a09;
-  --meter-border: rgba(242, 184, 102, 0.55);
-  --price-ink: #f7c982;
+  --bg-top: #0e0b0a;
+  --bg-mid: #161210;
+  --bg-bottom: #0b0908;
+  --header-scrim: rgba(14, 11, 10, 0.96);
+  --surface-glass: linear-gradient(165deg, rgba(28, 22, 19, 0.9), rgba(18, 14, 12, 0.94));
+  --surface-deep: rgba(20, 16, 14, 0.92);
+  --surface-elevated: rgba(34, 27, 22, 0.96);
+  --hairline: rgba(214, 180, 128, 0.18);
+  --hairline-soft: rgba(244, 236, 226, 0.11);
+  --ink-primary: #f4ece2; /* >= 14:1 contrast */
+  --ink-muted: #b8aba0; /* >= 7.2:1 contrast */
+  --accent-primary: #d69f4e; /* Muted Antique Brass */
+  --accent-hover: #e3b266;
+  --accent-deep: #b07d34;
+  --accent-highlight: #e3b266; /* Warm Brass highlight */
+  --accent-tertiary: #5e8f64; /* Muted Sage Green (deltas & deals) */
+  --accent-vermilion: #c44d3a; /* Restrained micro-indicator only */
+  --accent-soft: rgba(214, 159, 78, 0.13);
+  --accent-border: rgba(214, 180, 128, 0.38);
+  --accent-ink-on: #16110c;
+  --spotlight-main: rgba(196, 77, 58, 0.16); /* faint muted crimson-amber strictly behind tomato */
+  --spotlight-warm: rgba(214, 159, 78, 0.08);
+  --player-bubble-bg: rgba(214, 159, 78, 0.12);
+  --player-bubble-border: rgba(214, 180, 128, 0.28);
+  --meter-bg: #181310;
+  --meter-border: rgba(214, 180, 128, 0.38);
+  --price-ink: #e8be78;
 }
 
-/* ─── SCENE 2: AUTO DRIVER — CINEMA PUNE AUTO YELLOW ───────────────────────── */
+/* ─── AUTO DRIVER: SAME OBSIDIAN-ESPRESSO UI, SUBTLE OCHRE-AMBER RIM ───────── */
 [data-scene="auto-driver"] {
-  --bg-top: #141106;
-  --bg-mid: #231c08;
-  --bg-bottom: #0d0b05;
-  --header-scrim: rgba(20, 17, 6, 0.94);
-  --surface-glass: linear-gradient(165deg, rgba(38, 31, 12, 0.89), rgba(20, 16, 7, 0.93));
-  --surface-deep: rgba(22, 18, 7, 0.91);
-  --surface-elevated: rgba(48, 39, 14, 0.95);
-  --hairline: rgba(245, 197, 24, 0.32);
-  --hairline-soft: rgba(250, 246, 232, 0.13);
-  --ink-primary: #faf6e8; /* >= 15:1 contrast */
-  --ink-muted: #cfc6a6; /* >= 8.2:1 contrast */
-  --accent-primary: #f5c518; /* Pune Auto Yellow */
-  --accent-deep: #e5a800; /* Canopy Gold */
-  --accent-highlight: #ffe169; /* Amber Headlight Glow */
-  --accent-tertiary: #4c9a52; /* Positive deal / success delta */
-  --accent-soft: rgba(245, 197, 24, 0.16);
-  --accent-border: rgba(245, 197, 24, 0.5);
-  --accent-ink-on: #141106;
-  --spotlight-main: rgba(245, 197, 24, 0.28);
-  --spotlight-warm: rgba(255, 225, 105, 0.14);
-  --player-bubble-bg: rgba(245, 197, 24, 0.16);
-  --player-bubble-border: rgba(245, 197, 24, 0.4);
-  --meter-bg: #171306;
-  --meter-border: rgba(245, 197, 24, 0.58);
-  --price-ink: #ffe169;
+  --spotlight-main: rgba(214, 159, 78, 0.16); /* faint muted ochre-amber strictly behind auto */
+  --spotlight-warm: rgba(227, 178, 102, 0.09);
 }
 
 @layer base {
@@ -233,7 +211,7 @@
 
 /* Dramatic hero serif accent gradient */
 .hero-accent-text {
-  background: linear-gradient(108deg, var(--ink-primary) 4%, var(--accent-highlight) 52%, var(--accent-primary) 98%);
+  background: linear-gradient(108deg, var(--ink-primary) 6%, var(--accent-highlight) 58%, #c46b55 98%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -357,26 +335,7 @@
   background-repeat: repeat-x;
 }
 
-/* Rising ambient dust motes under the rolling shutter */
-@keyframes dust-rise {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, 8px, 0) scale(0.6);
-  }
-  30% {
-    opacity: 0.75;
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(12px, -38px, 0) scale(1.1);
-  }
-}
-
-.shutter-mote {
-  animation: dust-rise 3.4s ease-in-out infinite;
-}
-
-/* Subtle isometric hover tilt for Scorecard flashcards (hover pointers only) */
+/* Subtle isometric hover tilt for Scorecard flashcards & Hint card (hover pointers only) */
 @media (hover: hover) {
   .phrase-flashcard {
     transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease;
@@ -454,21 +413,20 @@
 }
 
 .scene-wipe-veg {
-  background: radial-gradient(circle at 72% 48%, #e03126 0%, #6e100d 55%, #180707 100%);
-  animation: wipe-crimson 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  background: radial-gradient(circle at 72% 48%, rgba(196, 77, 58, 0.55) 0%, rgba(28, 16, 13, 0.7) 58%, rgba(14, 11, 10, 0.9) 100%);
+  animation: wipe-crimson 0.64s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .scene-wipe-auto {
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(245, 197, 24, 0.25) 18%,
-    #f5c518 48%,
-    #ffe98a 54%,
-    rgba(245, 197, 24, 0.35) 75%,
+    rgba(214, 159, 78, 0.18) 22%,
+    rgba(227, 178, 102, 0.55) 50%,
+    rgba(214, 159, 78, 0.22) 78%,
     transparent 100%
   );
-  animation: wipe-headlight 0.68s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: wipe-headlight 0.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 /* Swaying warm tungsten market bulb pool (GPU transform only) */
@@ -542,7 +500,6 @@
   }
 
   .enamel-sheen::after,
-  .shutter-mote,
   .tungsten-sway {
     animation: none !important;
   }

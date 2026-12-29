@@ -25,7 +25,7 @@ import {
 
 gsap.registerPlugin(ScrollTrigger);
 
-// Lazy-load Three.js stage so initial shutter paints in 0ms while 3D warms up behind it.
+// Lazy-load Three.js stage so the intro paints in 0ms while 3D warms up behind it.
 const MarketStage3D = lazy(() => import("./components/MarketStage3D.jsx"));
 
 // Optional zero-code Kling AI video backdrop slot (kept false so zero 404 requests fire today).
@@ -45,8 +45,8 @@ const VOICES = [
   { id: "neha_mr_narration", name: "Neha", label: "Calm" },
 ];
 
-// Plays FULL opening shutter on EVERY page load/reload (accessibility bypass only).
-function shouldShowShutter() {
+// Plays the fluted-glass intro on EVERY page load/reload (accessibility bypass only).
+function shouldShowIntro() {
   if (typeof window === "undefined") return false;
   try {
     return !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -114,7 +114,7 @@ function TurnArcMini({ turnNumber, maxTurns }) {
 }
 
 export default function App() {
-  const [showSplash, setShowSplash] = useState(shouldShowShutter);
+  const [showSplash, setShowSplash] = useState(shouldShowIntro);
   const [tourOpen, setTourOpen] = useState(false);
   const [muted, setMuted] = useState(readInitialMuted);
   const [scrolled, setScrolled] = useState(false);
@@ -123,7 +123,6 @@ export default function App() {
   const [infoOpen, setInfoOpen] = useState(false);
   const [wipeScene, setWipeScene] = useState(null); // "vegetable-stall" | "auto-driver" | null
   const [scrollPct, setScrollPct] = useState(0);
-  const [letterboxOpen, setLetterboxOpen] = useState(false);
 
   // ——— Conversation state ———
   const [selectedSceneId, setSelectedSceneId] = useState(DEFAULT_SCENE_ID);
@@ -162,8 +161,6 @@ export default function App() {
   const theatreRef = useRef(null);
   const scrollProgressRef = useRef(0);
   const lenisRef = useRef(null);
-  const topBarRef = useRef(null);
-  const botBarRef = useRef(null);
   const watermarkRef = useRef(null);
   const audioRef = useRef(null);
   const textareaRef = useRef(null);
@@ -194,11 +191,8 @@ export default function App() {
     stallName,
     shopkeeperName: shopkeeper,
     shopkeeperEnglish,
-    avatar,
-    role,
     sceneLabel,
     startAsk,
-    footerLabel: sceneFooterLabel,
   } = viewScene;
   const starters = startersForScene(viewScene.id);
   const currentVoice = VOICES.find((v) => v.id === speaker) ?? VOICES[0];
@@ -219,7 +213,7 @@ export default function App() {
   // Sync theme-color meta tag dynamically for mobile browser chrome
   useEffect(() => {
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", viewScene.id === "auto-driver" ? "#141106" : "#180707");
+    if (meta) meta.setAttribute("content", "#0E0B0A");
   }, [viewScene.id]);
 
   // Lenis smooth cinema inertia scroll synced to GSAP ticker + ScrollTrigger
@@ -610,17 +604,15 @@ export default function App() {
     [ambient, cancelVoice, cleanupVoice, conversation, resetHint],
   );
 
-  const handleShutterComplete = () => {
+  const handleIntroComplete = () => {
     setShowSplash(false);
-    setLetterboxOpen(true);
-    // Retract widescreen 2.39:1 cinema letterbox bars cleanly right after shutter opens
-    if (topBarRef.current && botBarRef.current) {
-      gsap.to([topBarRef.current, botBarRef.current], {
-        scaleY: 0,
-        duration: 0.72,
-        ease: "power3.inOut",
-        onComplete: () => setLetterboxOpen(false),
-      });
+    // Match-cut hero entrance stagger (GPU transform + opacity only)
+    if (heroRef.current && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      gsap.fromTo(
+        heroRef.current.querySelectorAll("[data-hero-stagger]"),
+        { y: 18, opacity: 0 },
+        { y: 0, opacity: 1, duration: 0.62, stagger: 0.08, ease: "power3.out", clearProps: "transform" },
+      );
     }
     void ambient.playCall("vegetable-stall");
     try {
@@ -699,7 +691,7 @@ export default function App() {
   const holdHandlers = {
     onPointerDown: (e) => {
       if (e.pointerType === "mouse" && e.button !== 0) return;
-      if (voiceBlocked || voiceBusy) return;
+      if (voiceBlocked || (voiceBusy && voiceStatus !== "recording")) return;
       e.preventDefault();
       try {
         e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -719,7 +711,7 @@ export default function App() {
     onKeyDown: (e) => {
       if (e.key !== " " && e.key !== "Enter") return;
       e.preventDefault();
-      if (!e.repeat && !voiceBlocked && !voiceBusy) startVoiceHold();
+      if (!e.repeat && !voiceBlocked && (!voiceBusy || voiceStatus === "recording")) startVoiceHold();
     },
     onKeyUp: (e) => {
       if (e.key !== " " && e.key !== "Enter") return;
@@ -809,23 +801,23 @@ export default function App() {
     stallBusy = true;
   }
 
-  let micLabel = "Hold to speak";
-  if (voiceStatus === "requesting") micLabel = "Allow mic…";
-  else if (voiceStatus === "recording") micLabel = `Listening ${formatTimer(voiceSeconds)}`;
+  let micLabel = "Hold or tap to speak";
+  if (voiceStatus === "requesting") micLabel = "Starting mic…";
+  else if (voiceStatus === "recording") micLabel = `Tap to stop ${formatTimer(voiceSeconds)}`;
   else if (voiceStatus === "transcribing") micLabel = "Transcribing…";
-  else if (voiceStatus === "review" || voiceStatus === "error") micLabel = "Hold to retry";
+  else if (voiceStatus === "review" || voiceStatus === "error") micLabel = "Speak again";
 
   const bannerError = startError ?? sendError;
 
   return (
     <div data-scene={viewScene.id} className="cinema-backdrop min-h-dvh text-[var(--ink-primary)]">
-      {/* Corrugated steel shutter — plays on EVERY load/reload */}
-      {showSplash && <SplashLoader muted={muted} onComplete={handleShutterComplete} />}
+      {/* Fluted-glass Round Logo Ripple intro */}
+      {showSplash && <SplashLoader onComplete={handleIntroComplete} />}
 
       {/* 5-step interactive spotlight tour */}
       <GuidedTour open={tourOpen} onClose={() => setTourOpen(false)} />
 
-      {/* Cinematic optical wipe on scene switch */}
+      {/* Subtle optical wipe on scene switch */}
       {wipeScene && (
         <div
           aria-hidden="true"
@@ -833,20 +825,6 @@ export default function App() {
             wipeScene === "auto-driver" ? "scene-wipe-auto" : "scene-wipe-veg"
           }`}
         />
-      )}
-
-      {/* Widescreen 2.39:1 Cinema Letterbox Bars (retract after shutter locks open) */}
-      {(showSplash || letterboxOpen) && (
-        <div className="pointer-events-none fixed inset-0 z-[70]" aria-hidden="true">
-          <div
-            ref={topBarRef}
-            className="absolute inset-x-0 top-0 h-[8dvh] origin-top bg-black will-change-transform"
-          />
-          <div
-            ref={botBarRef}
-            className="absolute inset-x-0 bottom-0 h-[8dvh] origin-bottom bg-black will-change-transform"
-          />
-        </div>
       )}
 
       {/* Optional zero-code Kling AI video backdrop slot */}
@@ -875,14 +853,14 @@ export default function App() {
         ref={watermarkRef}
         aria-hidden="true"
         lang="mr"
-        className="pointer-events-none fixed inset-x-0 top-[24dvh] z-[1] select-none overflow-hidden whitespace-nowrap text-center font-serif text-[22vw] font-bold leading-none text-[var(--ink-primary)] opacity-[0.032] will-change-transform lg:text-[15vw]"
+        className="pointer-events-none fixed inset-x-0 top-[20dvh] z-[1] select-none overflow-hidden whitespace-nowrap text-center font-serif text-[18vw] font-bold leading-none text-[var(--ink-primary)] opacity-[0.028] will-change-transform lg:text-[13vw]"
       >
-        {sceneCopy.isAuto ? "डेक्कन" : "ताजे टोमॅटो"}
+        {sceneCopy.isAuto ? "डेक्कन" : "मोल-भाव"}
       </div>
       <div className="cinema-vignette" aria-hidden="true" />
       <div className="film-grain" aria-hidden="true" />
 
-      {/* Full-bleed WebGL2 3D World (loads & compiles smoothly while shutter is closed) */}
+      {/* Full-bleed WebGL2 3D World (loads & compiles smoothly while intro plays) */}
       <div className="pointer-events-none fixed inset-0 z-[2]">
         <Suspense fallback={null}>
           <MarketStage3D
@@ -927,12 +905,13 @@ export default function App() {
         </div>
       )}
 
-      {/* Opaque-scrim sticky header + ultra-thin filmstrip chapter rail */}
+      {/* Near-opaque sticky header so scrolled text never bleeds through */}
       <header
-        className="safe-top fixed inset-x-0 top-0 z-40 px-3 pb-2 transition-colors duration-300 sm:px-6"
+        className={`safe-top fixed inset-x-0 top-0 z-40 px-3 pb-2 transition-colors duration-300 sm:px-6 ${
+          scrolled ? "border-b border-[#d6b480]/18 backdrop-blur-md" : "border-b border-transparent"
+        }`}
         style={{
           backgroundColor: scrolled ? "var(--header-scrim)" : "transparent",
-          borderBottom: scrolled ? "1px solid var(--hairline)" : "1px solid transparent",
         }}
       >
         {/* Ultra-thin scroll progress rail */}
@@ -953,39 +932,11 @@ export default function App() {
           </div>
 
           <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto sm:shrink-0 sm:gap-2">
-            {/* Desktop cinema chapter ticks */}
-            <nav aria-label="Chapters" className="mr-1 hidden items-center gap-2.5 text-[9.5px] font-bold uppercase tracking-[0.16em] text-[var(--ink-muted)] xl:flex">
-              <button type="button" onClick={() => setShowSplash(true)} className="hover:text-[var(--accent-highlight)]">
-                01 Shutter
-              </button>
-              <button
-                type="button"
-                onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-                className={scrollPct < 0.25 ? "text-[var(--accent-highlight)]" : "hover:text-[var(--ink-primary)]"}
-              >
-                02 Market
-              </button>
-              <button
-                type="button"
-                onClick={handleScrollToTheatre}
-                className={scrollPct >= 0.25 && scrollPct < 0.85 ? "text-[var(--accent-highlight)]" : "hover:text-[var(--ink-primary)]"}
-              >
-                03 Bargain
-              </button>
-              <button
-                type="button"
-                onClick={() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" })}
-                className={scrollPct >= 0.85 ? "text-[var(--accent-highlight)]" : "hover:text-[var(--ink-primary)]"}
-              >
-                04 Bill
-              </button>
-            </nav>
-
             {/* Compact controls visible on BOTH mobile & desktop */}
             <button
               type="button"
               onClick={() => setTourOpen(true)}
-              className="shrink-0 rounded-full border border-[var(--hairline-soft)] bg-black/30 px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ink-muted)] hover:border-[var(--accent-highlight)] hover:text-[var(--ink-primary)]"
+              className="shrink-0 rounded-full border border-[var(--hairline-soft)] bg-black/30 px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ink-muted)] transition hover:border-[var(--accent-highlight)] hover:text-[var(--ink-primary)]"
             >
               ? Tour
             </button>
@@ -994,9 +945,40 @@ export default function App() {
               type="button"
               onClick={toggleMute}
               aria-label={muted ? "Unmute sound" : "Mute sound"}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--hairline-soft)] bg-black/30 text-xs text-[var(--ink-primary)] hover:border-[var(--accent-highlight)]"
+              title={muted ? "Unmute sound" : "Mute sound"}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--hairline-soft)] bg-black/30 text-[var(--ink-muted)] transition hover:border-[var(--accent-highlight)] hover:text-[var(--ink-primary)]"
             >
-              {muted ? "🔇" : "🔊"}
+              {muted ? (
+                <svg viewBox="0 0 20 20" fill="none" className="h-3.5 w-3.5" aria-hidden="true">
+                  <path
+                    d="M3 7.5H6L10 4V16L6 12.5H3V7.5Z"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M13.2 7.2L17.4 12.8M17.4 7.2L13.2 12.8"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 20 20" fill="none" className="h-3.5 w-3.5" aria-hidden="true">
+                  <path
+                    d="M3 7.5H6L10 4V16L6 12.5H3V7.5Z"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M13 6.8C14.3 8.1 14.3 11.9 13 13.2M15.4 4.6C17.8 7 17.8 13 15.4 15.4"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              )}
             </button>
 
             {/* Scene picker (outside <section>) with elastic comet motion graphic */}
@@ -1096,21 +1078,21 @@ export default function App() {
             showSplash ? "opacity-0" : "opacity-100"
           }`}
         >
-          <p className="text-[10.5px] font-bold uppercase tracking-[0.26em] text-[var(--accent-highlight)] sm:text-[11px]">
+          <p data-hero-stagger className="text-[10.5px] font-bold uppercase tracking-[0.26em] text-[var(--accent-highlight)] sm:text-[11px]">
             {sceneCopy.isAuto ? "Auto Ride · Pune Stand · ₹120" : "Tomato Stall · Bhaji Mandi · ₹40/kg"}
           </p>
 
-          <h1 className="mt-2.5 font-serif text-[40px] font-semibold leading-[0.98] tracking-[-0.025em] text-[var(--ink-primary)] sm:text-[58px] lg:text-[70px]">
+          <h1 data-hero-stagger className="mt-2.5 font-serif text-[40px] font-semibold leading-[0.98] tracking-[-0.025em] text-[var(--ink-primary)] sm:text-[58px] lg:text-[70px]">
             Bargain aloud.
             <span className="hero-accent-text block italic">Learn real Marathi.</span>
           </h1>
 
-          <p className="mt-3.5 max-w-[44ch] text-[13.5px] leading-relaxed text-[var(--ink-muted)] sm:text-[15.5px]">
+          <p data-hero-stagger className="mt-3.5 max-w-[44ch] text-[13.5px] leading-relaxed text-[var(--ink-muted)] sm:text-[15.5px]">
             Practise real Pune market and auto-rickshaw haggling aloud. Speak Marathi or mixed Hindi, lower the price
             within 8 turns, and score out of 100.
           </p>
 
-          <p className="mt-3 border-l-2 border-[var(--accent-primary)] pl-3 text-xs leading-relaxed text-[var(--ink-muted)]">
+          <p data-hero-stagger className="mt-3 border-l-2 border-[var(--accent-primary)] pl-3 text-xs leading-relaxed text-[var(--ink-muted)]">
             <strong className="font-semibold text-[var(--ink-primary)]">
               {sceneCopy.isAuto
                 ? "Santosh Bhau · Shivaji Nagar → Deccan Auto · ₹120"
@@ -1122,7 +1104,7 @@ export default function App() {
               : "Polite Marathi and a fair reason lower the rate."}
           </p>
 
-          <div className="mt-5 flex flex-wrap items-center gap-3" onClick={(e) => e.stopPropagation()}>
+          <div data-hero-stagger className="mt-5 flex flex-wrap items-center gap-3" onClick={(e) => e.stopPropagation()}>
             <a
               href="#bargain-theatre"
               onClick={handleScrollToTheatre}
@@ -1287,8 +1269,13 @@ export default function App() {
               </div>
             </div>
 
-            <div className="border-b border-[var(--hairline-soft)] px-4 py-2 text-[11px] text-[var(--ink-muted)] sm:px-7">
-              {guideLine}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hairline-soft)] px-4 py-2 text-[11px] text-[var(--ink-muted)] sm:px-7">
+              <span>{guideLine}</span>
+              {isActiveRound && turnNumber > 0 && (
+                <span className="shrink-0 rounded-full border border-[var(--hairline)] bg-black/30 px-2.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-[var(--accent-highlight)]">
+                  Ask: ₹{askPrice}/{sceneCopy.unit} · Turn {turnNumber}/{maxTurns}
+                </span>
+              )}
             </div>
 
             {/* Open conversation thread (data-lenis-prevent keeps internal scrolling crisp) */}
@@ -1349,7 +1336,6 @@ export default function App() {
                           <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--accent-highlight)]">
                             {shopkeeper} · {shopkeeperEnglish}
                           </span>
-                          <span className="text-[10px] text-[var(--ink-muted)]/70">{avatar}</span>
                         </div>
                         <p lang="mr" className="mt-1.5 text-[19px] font-semibold leading-[1.55] text-[var(--ink-primary)] sm:text-[22px]">
                           {message.marathi}
@@ -1630,8 +1616,11 @@ export default function App() {
                           type="submit"
                           disabled={!canSend}
                           aria-label={sending ? `${shopkeeperEnglish} is thinking` : "Send your line"}
-                          className="tactile-cta inline-flex h-[52px] shrink-0 items-center justify-center gap-1 rounded-full px-5 text-xs font-bold text-[var(--accent-ink-on)] disabled:opacity-35 sm:h-11 sm:px-4"
-                          style={{ backgroundColor: "var(--accent-primary)" }}
+                          className={`inline-flex h-[52px] shrink-0 items-center justify-center gap-1 rounded-full px-5 text-xs font-bold transition sm:h-11 sm:px-4 ${
+                            canSend
+                              ? "tactile-cta bg-[var(--accent-primary)] text-[var(--accent-ink-on)] hover:brightness-110"
+                              : "cursor-not-allowed border border-white/[0.08] bg-white/[0.06] text-[#786E66]"
+                          }`}
                         >
                           <SendIcon className="h-4 w-4" />
                           <span>Send</span>
@@ -1655,7 +1644,10 @@ export default function App() {
             </div>
             <div>
               <p className="font-serif text-base italic text-[var(--accent-highlight)]">03 Beat the Price</p>
-              <p className="mt-1">Score /100 (60% price · 20% politeness · 20% Marathi) + 3 better phrases.</p>
+              <p className="mt-1">
+                Score out of 100 and learn 3 better phrases.
+                <span className="block text-[10.5px] opacity-80">60% price · 20% politeness · 20% Marathi</span>
+              </p>
             </div>
           </div>
         </div>
@@ -1669,10 +1661,10 @@ export default function App() {
             onClick={() => setShowSplash(true)}
             className="underline decoration-[var(--hairline)] underline-offset-4 hover:text-[var(--ink-primary)]"
           >
-            Replay shutter
+            Replay intro
           </button>
           <span>
-            {sceneFooterLabel} · {stallName} · {role}
+            {shopkeeperEnglish} · {stallName}
           </span>
         </div>
       </footer>
